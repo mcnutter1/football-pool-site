@@ -1,0 +1,184 @@
+import { SQUARE_PERIODS, contestGames } from './contests.js';
+import { nowIso } from './util.js';
+
+export const cellCount = (s) => s.grid * s.grid;
+
+export function activeReservations(db, contestId) {
+  return db.all(`SELECT r.id, r.square_idx, r.payment_status, r.order_id, o.display_name, o.reference, o.email
+    FROM reservations r JOIN orders o ON o.id = r.order_id
+    WHERE r.contest_id = ? AND r.released_at IS NULL`, contestId);
+}
+
+export function deviceOrderIds(db, contestId, deviceId) {
+  if (!deviceId) return new Set();
+  return new Set(db.all(`SELECT od.order_id FROM order_devices od JOIN orders o ON o.id = od.order_id
+    WHERE o.contest_id = ? AND od.device_id = ?`, contestId, deviceId).map((r) => r.order_id));
+}
+
+/** Digits shown on each axis cell, e.g. 10x10 -> [[7],[2],...], 5x5 -> [[7,2],[0,9],...] */
+export function axisCells(perm, grid) {
+  if (!perm) return null;
+  const per = 10 / grid;
+  return Array.from({ length: grid }, (_, i) => perm.slice(i * per, i * per + per));
+}
+
+export function cellForDigit(perm, grid, digit) {
+  return Math.floor(perm.indexOf(digit) / (10 / grid));
+}
+
+const sumN = (arr, n) => arr.slice(0, n).reduce((a, b) => a + (Number(b) || 0), 0);
+
+/** Score snapshot at the end of each paying period, and whether that period is complete. */
+export function periodScores(game) {
+  if (!game) return [];
+  const post = game.state === 'post';
+  const per = game.period || 0;
+  const done = {
+    q1: post || per >= 2 || game.state === 'half',
+    q2: post || per >= 3 || game.state === 'half',
+    q3: post || per >= 4,
+    final: post,
+  };
+  return SQUARE_PERIODS.map((P) => {
+    const home = P.key === 'final' ? game.homeScore : sumN(game.homeLines, P.p);
+    const away = P.key === 'final' ? game.awayScore : sumN(game.awayLines, P.p);
+    return { ...P, complete: done[P.key], home, away };
+  });
+}
+
+export function potInfo(settings, soldCount) {
+  const po = settings.payouts;
+  const price = settings.price_cents;
+  const full = cellCount(settings) * price;
+  const gross = soldCount * price;
+  const basis = po.basis === 'full' ? full : gross;
+  const active = SQUARE_PERIODS.filter((p) => Number(po.periods[p.key]) > 0);
+  const amounts = {};
+  let prizePool;
+  if (po.mode === 'fixed') {
+    for (const p of active) amounts[p.key] = Math.round(po.periods[p.key]);
+    prizePool = Object.values(amounts).reduce((a, b) => a + b, 0);
+  } else {
+    prizePool = Math.floor((basis * po.pool_percent) / 100);
+    let used = 0;
+    active.forEach((p, i) => {
+      const amt = i === active.length - 1 ? prizePool - used : Math.floor((prizePool * po.periods[p.key]) / 100);
+      amounts[p.key] = amt;
+      used += amt;
+    });
+  }
+  const fullPrize = po.mode === 'fixed' ? prizePool : Math.floor((full * po.pool_percent) / 100);
+  return { price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool), amounts, activePeriods: active.map((p) => p.key) };
+}
+
+/** Pure winner computation for a squares contest. */
+export function computeSquares(settings, game, reservations) {
+  const grid = settings.grid;
+  const byIdx = new Map(reservations.map((r) => [r.square_idx, r]));
+  const pot = potInfo(settings, reservations.length);
+  const d = settings.digits || {};
+  const hasDigits = Boolean(d.published_at && d.top && d.left);
+  const topSide = settings.top_side;
+  const leftSide = topSide === 'home' ? 'away' : 'home';
+  const locate = (top, left) => {
+    if (!hasDigits) return null;
+    const col = cellForDigit(d.top, grid, top % 10);
+    const row = cellForDigit(d.left, grid, left % 10);
+    return row * grid + col;
+  };
+
+  const periods = [];
+  let carry = 0;
+  const scores = periodScores(game);
+  const active = pot.activePeriods;
+  for (const ps of scores) {
+    if (!active.includes(ps.key)) continue;
+    const base = pot.amounts[ps.key] || 0;
+    const entry = { key: ps.key, label: ps.label, short: ps.short, complete: Boolean(game && ps.complete), amount: base + carry, base };
+    if (!entry.complete) { periods.push(entry); continue; }
+    entry.top = ps[topSide];
+    entry.left = ps[leftSide];
+    entry.square = locate(entry.top, entry.left);
+    if (entry.square == null) { entry.pending = 'digits'; periods.push(entry); continue; }
+    const r = byIdx.get(entry.square);
+    const isLast = ps.key === active[active.length - 1];
+    if (r) {
+      entry.winner = { name: r.display_name, orderId: r.order_id, reservationId: r.id, paid: r.payment_status === 'paid', email: r.email };
+      carry = 0;
+    } else if (settings.payouts.unsold === 'rollover' && !isLast) {
+      entry.rolled = true;
+      carry = entry.amount;
+    } else {
+      entry.house = true;
+      carry = 0;
+    }
+    periods.push(entry);
+  }
+
+  let live = null;
+  if (game && (game.state === 'in' || game.state === 'half')) {
+    const top = topSide === 'home' ? game.homeScore : game.awayScore;
+    const left = topSide === 'home' ? game.awayScore : game.homeScore;
+    const sq = locate(top, left);
+    const r = sq == null ? null : byIdx.get(sq);
+    live = { top, left, square: sq, name: r ? r.display_name : null };
+  }
+  return { pot, periods, live, hasDigits };
+}
+
+/** Persist completed-period winners. Returns true if any stored result changed. */
+export function syncSquaresResults(db, contest, computed) {
+  if (contest.status === 'final' && contest.finalized_at) return false;
+  let changed = false;
+  for (const p of computed.periods) {
+    if (!p.complete || p.pending) continue;
+    const data = JSON.stringify({ top: p.top, left: p.left, square: p.square, rolled: !!p.rolled, house: !!p.house });
+    const winnerName = p.winner?.name || null;
+    const existing = db.get('SELECT data, amount_cents, winner_order_id FROM results WHERE contest_id = ? AND period_key = ?', contest.id, p.key);
+    if (existing && existing.data === data && existing.amount_cents === p.amount && existing.winner_order_id === (p.winner?.orderId ?? null)) continue;
+    db.run(`INSERT INTO results(contest_id, period_key, label, data, amount_cents, winner_order_id, winner_name, updated_at)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(contest_id, period_key) DO UPDATE SET data=excluded.data, amount_cents=excluded.amount_cents,
+        winner_order_id=excluded.winner_order_id, winner_name=excluded.winner_name, updated_at=excluded.updated_at`,
+    contest.id, p.key, p.label, data, p.amount, p.winner?.orderId ?? null, winnerName, nowIso());
+    changed = true;
+  }
+  return changed;
+}
+
+export function squaresBoard(db, contest, { deviceId = null, admin = false } = {}) {
+  const s = contest.settings;
+  const total = cellCount(s);
+  const reservations = activeReservations(db, contest.id);
+  const mine = deviceOrderIds(db, contest.id, deviceId);
+  const game = contestGames(db, contest.id)[0] || null;
+  const computed = computeSquares(s, game, reservations);
+  const winners = new Map();
+  for (const p of computed.periods) if (p.square != null && p.complete) winners.set(p.square, [...(winners.get(p.square) || []), p.short]);
+
+  const squares = Array.from({ length: total }, (_, i) => ({ i, s: 'a' }));
+  let unpaid = 0;
+  let paid = 0;
+  for (const r of reservations) {
+    if (r.square_idx >= total) continue;
+    const sq = squares[r.square_idx];
+    sq.s = r.payment_status === 'paid' ? 'p' : 'u';
+    if (s.show_names || admin) sq.n = r.display_name;
+    if (mine.has(r.order_id)) sq.m = 1;
+    if (admin) { sq.r = r.id; sq.o = r.order_id; }
+    r.payment_status === 'paid' ? paid++ : unpaid++;
+  }
+  for (const [idx, labels] of winners) squares[idx].w = labels;
+
+  const d = s.digits || {};
+  return {
+    squares,
+    counts: { total, available: total - unpaid - paid, unpaid, paid },
+    digits: d.published_at ? { top: axisCells(d.top, s.grid), left: axisCells(d.left, s.grid), publishedAt: d.published_at } : null,
+    game,
+    pot: computed.pot,
+    periods: computed.periods.map(({ winner, ...p }) => ({ ...p, winner: winner ? { name: winner.name, paid: winner.paid, mine: mine.has(winner.orderId) } : null })),
+    live: computed.live,
+    mineCount: squares.filter((q) => q.m).length,
+  };
+}

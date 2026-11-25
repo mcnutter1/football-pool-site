@@ -1,0 +1,175 @@
+// Public contest page (squares or pick'em).
+import { $, api, boot, html, liveFeed, money, on, siteHeader, teamBadge, toast, gameStateLabel, fmtDate, loadMe } from './core.js';
+import { mineHtml, payPanel } from './checkout.js';
+import { SquaresView } from './squares.js';
+import { PickemView } from './pickem.js';
+
+const T = boot.tenant.slug;
+const C = boot.contestSlug;
+const API = `/t/${T}/c/${C}`;
+const app = $('#app');
+
+const state = { board: null, rev: -1, mine: null, tab: 'board', view: null };
+
+function tabsFor(type) {
+  return type === 'squares'
+    ? [['board', 'Board'], ['info', 'Payouts & Rules'], ['pay', 'How to Pay'], ['mine', 'My Squares']]
+    : [['board', 'Make Picks'], ['standings', 'Standings'], ['info', 'Payouts & Rules'], ['pay', 'Pay'], ['mine', 'Mine']];
+}
+
+function frame(b) {
+  const c = b.contest;
+  const actions = html`<button class="btn btn-sm" data-action="print" aria-label="Print board">🖨 <span>Print</span></button>
+    ${b.viewerIsAdmin ? html`<a class="btn btn-sm" href="${boot.base}/admin/contests/${c.id}">⚙ <span>Manage</span></a>` : ''}`;
+  app.innerHTML = String(html`
+    ${c.isDemo ? html`<div class="demo-banner no-print">DEMO POOL — simulated game, not real money</div>` : ''}
+    ${c.status === 'draft' ? html`<div class="preview-banner no-print">Preview — this pool is a draft and is only visible to admins.</div>` : ''}
+    ${siteHeader(b.tenant, { title: c.title, sub: c.subtitle, actions })}
+    <main id="main" class="contest" data-tab="board">
+      <div class="main">
+        <div id="scorebug"></div>
+        <div id="stats"></div>
+        <div id="periods"></div>
+        <nav class="tabs mobile-tabs no-print" role="tablist" aria-label="Pool sections">
+          ${tabsFor(c.type).map(([k, l]) => html`<button role="tab" data-tab="${k}" aria-selected="${k === 'board'}">${l}${k === 'mine' ? html`<span class="count hidden" id="mine-count"></span>` : ''}</button>`)}
+        </nav>
+        <section class="sec sec-board" id="sec-board"></section>
+        ${c.type === 'pickem' ? html`<section class="sec sec-standings" id="sec-standings"></section>` : ''}
+        <section class="sec sec-info" id="sec-info"></section>
+      </div>
+      <aside class="side">
+        <section class="sec sec-pay" id="sec-pay"></section>
+        <section class="sec sec-mine" id="sec-mine" style="margin-top:1rem"></section>
+      </aside>
+    </main>
+    <footer class="site-footer no-print">
+      <p>${b.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a></p>
+      <p class="tiny">Live scores update automatically. Organizers are responsible for complying with local fundraising rules.</p>
+    </footer>
+    <div class="checkout-bar no-print" id="checkout-bar" aria-live="polite"></div>`);
+}
+
+function scorebug(b) {
+  const g = b.game || (b.games?.length === 1 ? b.games[0] : null);
+  if (!g) return '';
+  const c = b.contest;
+  const live = g.state === 'in' || g.state === 'half';
+  const axisTag = (side) => (c.type === 'squares' ? html`<span class="axis-tag">${c.topSide === side ? `▲ ${c.topLabel}` : `◀ ${c.leftLabel}`}</span>` : '');
+  const team = (t, side, right) => html`<div class="team ${right ? 'right' : ''}">${teamBadge(t)}<div class="tname">${t.short || t.name}${t.record ? html`<small>${t.record}</small>` : ''}${axisTag(side)}</div></div>`;
+  const n = Math.max(4, g.homeLines.length, g.awayLines.length);
+  const cols = Array.from({ length: n }, (_, i) => i);
+  return html`<div class="scorebug" aria-live="polite">
+    ${team(g.away, 'away', false)}
+    <div class="mid">
+      ${g.state === 'pre' ? html`<div style="font-size:1.4rem;font-family:var(--font-head)">VS</div>` : html`<div class="row" style="gap:.6rem;justify-content:center"><span class="pts">${g.awayScore}</span><span style="opacity:.5">–</span><span class="pts">${g.homeScore}</span></div>`}
+      ${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : html`<span class="when">${g.state === 'pre' ? fmtDate(g.startTime) : gameStateLabel(g)}</span>`}
+      ${g.name ? html`<span class="when">${g.name}</span>` : ''}
+    </div>
+    ${team(g.home, 'home', true)}
+    ${g.state !== 'pre' ? html`<table class="linescore" style="grid-column:1/-1"><thead><tr><th></th>${cols.map((i) => html`<th>${i < 4 ? i + 1 : 'OT'}</th>`)}<th>T</th></tr></thead>
+      <tbody>${[['away', g.away, g.awayLines, g.awayScore], ['home', g.home, g.homeLines, g.homeScore]].map(([, t, l, s]) => html`<tr><td>${t.abbr}</td>${cols.map((i) => html`<td>${l[i] ?? '–'}</td>`)}<td class="tot">${s}</td></tr>`)}</tbody></table>` : ''}
+  </div>`;
+}
+
+function infoSection(b) {
+  const c = b.contest;
+  const pot = b.pot || {};
+  let payouts = '';
+  if (c.type === 'squares') {
+    const P = b.periods || [];
+    payouts = html`<ul class="payout-list">${P.map((p) => html`<li><span>${p.label}${c.payouts.mode === 'percent' ? html` <span class="muted small">(${c.payouts.periods[p.key]}%)</span>` : ''}</span><b>${money(p.base)}</b></li>`)}</ul>
+      <p class="small muted" style="margin-top:.6rem">${c.payouts.mode === 'percent'
+        ? html`Prize pool is ${c.payouts.pool_percent}% of ${c.payouts.basis === 'full' ? 'a full board' : 'squares sold'} (${money(pot.prizePool)} now${c.payouts.basis === 'sold' ? html` · ${money(pot.fullPrize)} if all ${c.grid * c.grid} sell` : ''}). The rest supports the team.`
+        : 'Fixed payouts per period.'}
+      ${c.payouts.unsold === 'rollover' ? ' If a winning square is unsold, its prize rolls to the next period.' : ' Prizes for unsold winning squares go to the team.'}</p>`;
+  } else {
+    payouts = html`<ul class="payout-list">${c.payouts.places.map((pct, i) => html`<li><span>${['1st', '2nd', '3rd', '4th', '5th'][i]} place <span class="muted small">(${pct}%)</span></span><b>${money(pot.placeAmounts?.[i] || 0)}</b></li>`)}</ul>
+      <p class="small muted" style="margin-top:.6rem">Prize pool is ${c.payouts.pool_percent}% of entries (${money(pot.prizePool)} so far). Ties split the prize.${c.tiebreaker ? ' Tiebreaker: closest guess to total points in the final game.' : ''}${c.scoring === 'confidence' ? ' Confidence scoring: correct picks earn the points you assigned.' : ' One point per correct pick.'}</p>`;
+  }
+  return html`<div class="card"><h3 class="card-title">🏆 Payouts</h3>${payouts}</div>
+    ${c.description ? html`<div class="card"><h3 class="card-title">About this pool</h3><div class="rich">${c.description}</div></div>` : ''}
+    ${c.rules ? html`<div class="card"><h3 class="card-title">Rules</h3><div class="rich">${c.rules}</div></div>` : ''}
+    ${c.deadline ? html`<div class="card"><h3 class="card-title">Deadline</h3><p>Entries close ${fmtDate(c.deadline)}.</p></div>` : ''}
+    <div class="card no-print"><h3 class="card-title">Share this pool</h3>
+      <div class="share-box"><img src="/api${API}/qr.svg" alt="QR code linking to this pool" width="150" height="150">
+        <div class="stack grow"><p class="small muted">Scan or send the link to friends and family.</p>
+          <button class="btn btn-dark btn-sm" data-action="share">Share link</button></div></div></div>`;
+}
+
+function render() {
+  const b = state.board;
+  $('#scorebug').innerHTML = String(scorebug(b));
+  $('#sec-info').innerHTML = String(infoSection(b));
+  $('#sec-pay').innerHTML = String(payPanel(b.contest));
+  state.view.update(b);
+  renderMine();
+}
+
+function renderMine() {
+  const el = $('#sec-mine');
+  if (!el) return;
+  el.innerHTML = String(mineHtml(state.board.contest, state.mine?.orders || null));
+  const n = state.board.mineCount ?? state.board.entries?.filter((e) => e.mine).length ?? 0;
+  const cnt = $('#mine-count');
+  if (cnt) { cnt.textContent = n; cnt.classList.toggle('hidden', !n); }
+}
+
+export async function refresh() {
+  const b = await api(API);
+  if (b.revision < state.rev) return;
+  state.rev = b.revision;
+  state.board = b;
+  render();
+}
+export async function refreshMine() {
+  try { state.mine = await api(`${API}/mine`); } catch { state.mine = { orders: [] }; }
+  if (state.board) renderMine();
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  $('#main').dataset.tab = tab;
+  for (const btn of document.querySelectorAll('.mobile-tabs [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
+  if (tab === 'mine' && !state.mine) refreshMine();
+}
+
+async function init() {
+  try {
+    await loadMe().catch(() => {});
+    const b = await api(API);
+    state.board = b;
+    state.rev = b.revision;
+    frame(b);
+    const ctx = { api: API, refresh, refreshMine, setTab, get board() { return state.board; } };
+    state.view = b.contest.type === 'squares' ? new SquaresView(ctx) : new PickemView(ctx);
+    render();
+    refreshMine();
+    if (boot.print) setTimeout(() => window.print(), 600);
+
+    on(app, 'click', '[data-tab]', (_e, el) => { setTab(el.dataset.tab); window.scrollTo({ top: $('.mobile-tabs').offsetTop - 4, behavior: 'smooth' }); });
+    on(app, 'click', '[data-action=print]', () => window.print());
+    on(app, 'click', '[data-action=share]', async () => {
+      const url = b.contest.url;
+      if (navigator.share) { try { await navigator.share({ title: b.contest.title, url }); return; } catch { /* cancelled */ } }
+      await navigator.clipboard?.writeText(url);
+      toast('Link copied!', 'ok');
+    });
+    on(app, 'click', '[data-action=highlight-mine]', () => { setTab('board'); state.view.highlightMine?.(); });
+    on(app, 'submit', '[data-form=claim]', async (e, form) => {
+      e.preventDefault();
+      try {
+        await api(`${API}/claim`, { method: 'POST', body: { reference: form.reference.value.trim().toUpperCase(), phoneLast4: form.phoneLast4.value.trim() } });
+        toast('Found it — added to this device ★', 'ok');
+        await Promise.all([refresh(), refreshMine()]);
+      } catch (err) { toast(err.message, 'err'); }
+    });
+
+    liveFeed(`/api${API}/events`, refresh, (rev) => { if (rev > state.rev) refresh().catch(() => {}); });
+    // Keep relative times and live clocks fresh even without board changes.
+    setInterval(() => { if (!document.hidden && state.board?.game?.state === 'in') refresh().catch(() => {}); }, 30000);
+  } catch (err) {
+    app.innerHTML = String(html`<main class="error-wrap"><div class="error-card"><div class="error-code">${err.status || '!'}</div><h1>${err.message}</h1><p><a class="btn btn-primary" href="${boot.base || '/'}">Back to all pools</a></p></div></main>`);
+  }
+}
+
+init();

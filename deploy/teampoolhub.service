@@ -1,0 +1,28 @@
+[Unit]
+Description=TeamPoolHub (football pool platform)
+After=network.target
+
+[Service]
+Type=simple
+User=teampoolhub
+Group=teampoolhub
+WorkingDirectory=/opt/teampoolhub/app
+EnvironmentFile=/etc/teampoolhub/teampoolhub.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning server/index.js
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/teampoolhub
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

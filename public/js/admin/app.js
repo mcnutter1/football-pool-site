@@ -1,0 +1,294 @@
+// Admin SPA: layout, router, dashboard, branding, team, account.
+import { $, api, boot, html, loadMe, money, on, safeUrl, statusChip, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel } from '../core.js';
+import { T, ROOT, ctx, navigate, view, setView, setRouter, freshView } from './shared.js';
+
+const app = $('#app');
+
+const NAV = [
+  ['/', '🏈', 'Pools'],
+  ['/contests/new', '＋', 'New pool'],
+  ['/branding', '🎨', 'Branding'],
+  ['/team', '👥', 'Team'],
+];
+
+function layout() {
+  const t = ctx.info.tenant;
+  const logo = safeUrl(t.branding.logo);
+  app.innerHTML = String(html`<div class="admin">
+    <aside class="admin-side">
+      <a class="brand" href="${ROOT}" data-link>${logo ? html`<img src="${logo}" alt="">` : ''}<span style="min-width:0"><b>${t.name}</b><small>Pool admin</small></span></a>
+      <nav class="admin-nav" aria-label="Admin">
+        ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
+        <a href="${ROOT}/account" data-link data-nav="/account"><span class="ico">👤</span>Account</a>
+        <a href="${boot.base || '/'}" target="_blank" rel="noopener"><span class="ico">↗</span>View public site</a>
+      </nav>
+      <div class="side-foot user-menu">
+        <button aria-haspopup="true" aria-expanded="false" data-action="menu" title="${ctx.me.user.email}">${(ctx.me.user.name || '?').slice(0, 1).toUpperCase()}</button>
+        <span class="small hide-mobile" style="opacity:.8;overflow:hidden;text-overflow:ellipsis">${ctx.me.user.name}</span>
+      </div>
+    </aside>
+    <main id="view" class="admin-main"></main>
+    <nav class="admin-mobile-nav" aria-label="Admin">
+      ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
+    </nav>
+  </div>`);
+}
+
+function userMenu(btn) {
+  const existing = document.querySelector('.menu');
+  if (existing) { existing.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+  const m = document.createElement('div');
+  m.className = 'menu';
+  m.style.cssText = window.innerWidth >= 960 ? 'left:0;right:auto;bottom:calc(100% + 8px);top:auto' : '';
+  m.innerHTML = String(html`<div class="who">${ctx.me.user.name}<br>${ctx.me.user.email}</div><hr>
+    ${ctx.me.tenants.length > 1 ? ctx.me.tenants.filter((t) => t.slug !== T).map((t) => html`<a href="${t.adminUrl}">Switch to ${t.name}</a>`) : ''}
+    <a href="${ROOT}/account" data-link>Account & password</a>
+    <a href="${boot.base || '/'}" target="_blank" rel="noopener">View public site ↗</a>
+    ${ctx.me.user.isPlatformAdmin ? html`<a href="${boot.apex}platform">Platform admin</a>` : ''}
+    <hr><button data-action="logout">Sign out</button>`);
+  btn.parentElement.appendChild(m);
+  btn.setAttribute('aria-expanded', 'true');
+  setTimeout(() => document.addEventListener('click', function close(e) { if (!m.contains(e.target) && e.target !== btn) { m.remove(); document.removeEventListener('click', close); } }), 0);
+}
+
+// ---------------- Dashboard ----------------
+async function dashboard() {
+  setView(html`<div class="page-loading"><div class="spinner"></div></div>`);
+  const { contests } = await api(`/admin/t/${T}/contests`);
+  const live = contests.filter((c) => c.status !== 'archived');
+  const sold = live.reduce((a, c) => a + c.stats.sold, 0);
+  const collected = live.reduce((a, c) => a + c.stats.collectedCents, 0);
+  const outstanding = live.reduce((a, c) => a + c.stats.outstandingCents, 0);
+  const t = ctx.info.tenant;
+  const welcome = new URLSearchParams(location.search).get('welcome') || !contests.length;
+  setView(html`
+    ${welcome ? html`<div class="welcome"><h2>Welcome to TeamPoolHub! 🎉</h2>
+      <p>Your site is live at <b>${t.publicUrl.replace(/^https?:\/\//, '')}</b>. Here's how to get rolling:</p>
+      <ul class="checklist" style="margin:.75rem 0 1rem">
+        <li class="${t.branding.logo ? 'done' : ''}">Add your logo & team colors</li>
+        <li class="${contests.some((c) => !c.isDemo) ? 'done' : ''}">Create your first pool</li>
+        <li class="${contests.some((c) => c.isDemo) ? 'done' : ''}">Test it with a simulated demo game</li>
+        <li class="${contests.some((c) => c.status === 'open' && !c.isDemo) ? 'done' : ''}">Open it and share the link</li>
+      </ul>
+      <div class="row"><a class="btn" href="${ROOT}/contests/new" data-link>Create a pool</a><a class="btn btn-ghost" style="--b-fg:#fff" href="${ROOT}/branding" data-link>Set up branding</a></div></div>` : ''}
+    <div class="page-head"><div><h1>Pools</h1><p class="muted" style="margin:0">${t.name}</p></div>
+      <div class="actions"><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>＋ New pool</a></div></div>
+    <div class="kpis">
+      <div class="kpi"><span>Open pools</span><b>${live.filter((c) => c.status === 'open').length}</b><small>${live.length} total</small></div>
+      <div class="kpi"><span>Entries sold</span><b>${sold}</b><small>squares + entries</small></div>
+      <div class="kpi"><span>Collected</span><b style="color:var(--ok)">${money(collected)}</b><small>marked paid</small></div>
+      <div class="kpi"><span>Outstanding</span><b style="color:var(--warn)">${money(outstanding)}</b><small>reserved, unpaid</small></div>
+    </div>
+    ${contests.length ? html`<div class="contest-rows">${contests.map((c) => {
+      const g = c.games[0];
+      const pct = c.stats.total ? Math.round((c.stats.sold / c.stats.total) * 100) : null;
+      return html`<a class="contest-row" href="${ROOT}/contests/${c.id}" data-link>
+        <div style="min-width:0"><div class="row" style="gap:.4rem;margin-bottom:.25rem">${statusChip(c.status, c.isDemo)}<span class="chip">${c.type === 'squares' ? `Squares ${c.settings.grid}×${c.settings.grid}` : c.settings.scoring === 'confidence' ? "Confidence pick'em" : "Pick'em"}</span></div>
+          <h3>${c.title}</h3>
+          <div class="meta">${g ? html`<span class="row" style="gap:.3rem">${c.games.length > 1 ? `${c.games.length} games` : html`${teamBadge(g.away)} ${g.away.abbr} @ ${g.home.abbr} ${teamBadge(g.home)}`}</span><span>${gameStateLabel(g)}</span>` : html`<span>No game linked</span>`}
+            <span>/${c.slug}</span></div></div>
+        <div style="text-align:right"><b style="font-family:var(--font-head);font-size:1.4rem">${c.stats.sold}${c.stats.total ? html`<span class="muted" style="font-size:.9rem">/${c.stats.total}</span>` : ''}</b><div class="small muted">${money(c.stats.collectedCents)} paid</div></div>
+        ${pct != null ? html`<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
+      </a>`;
+    })}</div>` : html`<div class="empty card"><div class="big">🏈</div><h2>No pools yet</h2><p>Create a squares board or pick'em in a couple of minutes.</p><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>Create your first pool</a></div>`}
+  `);
+}
+
+// ---------------- Branding ----------------
+async function branding() {
+  const info = ctx.info;
+  const t = info.tenant;
+  const b = { ...t.branding };
+  const colorField = (key, label) => html`<label class="color-field"><input type="color" name="${key}" value="${b[key]}"><span>${label}<small data-hex="${key}">${b[key]}</small></span></label>`;
+  setView(html`<div class="page-head"><h1>Branding</h1><div class="actions"><a class="btn" href="${t.publicUrl}" target="_blank" rel="noopener">View site ↗</a></div></div>
+    <div class="grid-2" style="align-items:start;gap:1.25rem">
+      <form class="card" id="brand-form" novalidate>
+        <h3 class="card-title">Team identity</h3>
+        <label class="field"><span>Team / organization name</span><input name="name" value="${t.name}" required maxlength="80"></label>
+        <label class="field"><span>Tagline</span><input name="tagline" value="${t.tagline}" maxlength="80" placeholder="Travel Baseball"></label>
+        <div class="field"><span class="label">Logo</span>
+          <div class="logo-drop">${b.logo ? html`<img src="${safeUrl(b.logo)}" alt="">` : html`<div class="muted small" style="width:96px;text-align:center">No logo</div>`}
+            <div class="stack" style="flex:1"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-upload="logo">
+              <span class="hint">PNG with transparency works best. Max 3 MB. Shown as-is — never stretched.</span>
+              ${b.logo ? html`<button type="button" class="link-btn small" data-action="remove-logo">Remove logo</button>` : ''}</div></div></div>
+        <label class="field"><span>Logo alt text</span><input name="logo_alt" value="${b.logo_alt || ''}" maxlength="120" placeholder="${t.name} logo"></label>
+        <h3 class="card-title" style="margin-top:1.25rem">Colors</h3>
+        <div class="presets" style="margin-bottom:.9rem">${info.presets.map((p) => html`<button type="button" class="preset" data-preset="${JSON.stringify(p)}"><i style="background:linear-gradient(135deg,${p.dark} 50%,${p.primary} 50%)"></i>${p.name}</button>`)}</div>
+        <div class="color-row">${colorField('primary', 'Primary (buttons)')}${colorField('dark', 'Header')}${colorField('charcoal', 'Secondary')}${colorField('accent', 'Accent')}${colorField('background', 'Page background')}${colorField('selected', 'Selected square')}</div>
+        <h3 class="card-title" style="margin-top:1.25rem">Typography & header</h3>
+        <div class="grid-2">
+          <label class="field"><span>Heading font</span><select name="heading_font">${info.headingFonts.map((f) => html`<option ${f === b.heading_font ? 'selected' : ''}>${f}</option>`)}</select></label>
+          <label class="field"><span>Body font</span><select name="body_font">${info.bodyFonts.map((f) => html`<option ${f === b.body_font ? 'selected' : ''}>${f}</option>`)}</select></label>
+        </div>
+        <div class="field"><span class="label">Header style</span><div class="radio-cards">
+          ${[['dark', 'Dark'], ['brand', 'Team color'], ['light', 'Light']].map(([v, l]) => html`<label class="radio-card"><input type="radio" name="hero_style" value="${v}" ${b.hero_style === v ? 'checked' : ''}>${l}</label>`)}</div></div>
+        <p class="error-text" data-error></p>
+        <button class="btn btn-primary btn-lg" type="submit">Save branding</button>
+      </form>
+      <div style="position:sticky;top:1rem"><h3 class="card-title">Live preview</h3><div id="pv"></div>
+        <p class="small muted" style="margin-top:.75rem">Square colors for Reserved (yellow outline) and Paid (green outline) are fixed so everyone can read the board at a glance.</p></div>
+    </div>`);
+  const form = $('#brand-form');
+  const preview = () => {
+    const d = Object.fromEntries(new FormData(form));
+    $('#pv').innerHTML = String(html`<div class="brand-preview" style="--pv-primary:${d.primary};--pv-dark:${d.dark};--pv-bg:${d.background};--pv-head:'${d.heading_font}',Oswald,sans-serif;--pv-body:'${d.body_font}',Inter,sans-serif">
+      <div class="pv-head" style="${d.hero_style === 'brand' ? `background:${d.primary};border-color:${d.dark}` : d.hero_style === 'light' ? 'background:#fff;color:#111' : ''}">${b.logo ? html`<img src="${safeUrl(b.logo)}" alt="">` : ''}<div><div class="pv-team">${d.name}</div><div class="pv-title">Super Bowl Pool</div></div></div>
+      <div class="pv-body"><div class="pv-grid">${Array.from({ length: 12 }, (_, i) => html`<i style="${[`background:#D1D5DB;border-color:#9CA3AF`, `background:${d.selected};border-color:${d.selected}`, 'background:#111;border-color:#FACC15', 'background:#111;border-color:#22C55E'][i % 4]}"></i>`)}</div>
+        <span><span class="pv-btn">Reserve 2 squares · $20</span></span>
+        <span style="color:${d.accent};font-weight:800">Accent color</span></div></div>`);
+    for (const el of form.querySelectorAll('[data-hex]')) el.textContent = d[el.dataset.hex];
+  };
+  // Load chosen Google Fonts for the preview.
+  const loadFont = (f) => { const id = `gf-${f.replace(/\s/g, '')}`; if (!document.getElementById(id)) { const l = document.createElement('link'); l.id = id; l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(f).replace(/%20/g, '+')}:wght@400;700&display=swap`; document.head.appendChild(l); } };
+  form.addEventListener('input', (e) => { if (e.target.tagName === 'SELECT') loadFont(e.target.value); preview(); });
+  form.addEventListener('change', preview);
+  on(form, 'click', '[data-preset]', (_e, el) => {
+    const p = JSON.parse(el.dataset.preset);
+    for (const k of ['primary', 'dark', 'charcoal', 'accent']) form[k].value = p[k];
+    preview();
+  });
+  on(form, 'change', '[data-upload=logo]', async (_e, input) => {
+    const fd = new FormData();
+    fd.append('file', input.files[0]);
+    try {
+      const r = await api(`/admin/t/${T}/logo`, { method: 'POST', form: fd });
+      ctx.info.tenant.branding.logo = r.logo;
+      toast('Logo uploaded', 'ok');
+      layout(); highlightNav(); branding();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  on(form, 'click', '[data-action=remove-logo]', async () => {
+    if (!(await confirmDialog({ title: 'Remove logo?', message: 'Your header will show just the team name.', confirmText: 'Remove', danger: true }))) return;
+    await api(`/admin/t/${T}/logo`, { method: 'DELETE' });
+    ctx.info.tenant.branding.logo = null;
+    layout(); highlightNav(); branding();
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    try {
+      const r = await api(`/admin/t/${T}`, { method: 'PATCH', body: { name: d.name, tagline: d.tagline, branding: { primary: d.primary, dark: d.dark, charcoal: d.charcoal, accent: d.accent, background: d.background, selected: d.selected, heading_font: d.heading_font, body_font: d.body_font, hero_style: d.hero_style, logo_alt: d.logo_alt } } });
+      Object.assign(ctx.info.tenant, { name: d.name, tagline: d.tagline, branding: r.branding });
+      toast('Branding saved — reloading with your new look', 'ok');
+      setTimeout(() => location.reload(), 700);
+    } catch (err) { form.querySelector('[data-error]').textContent = err.message; }
+  });
+  preview();
+}
+
+// ---------------- Team ----------------
+async function team() {
+  const data = await api(`/admin/t/${T}/members`);
+  const isOwner = ctx.info.role === 'owner' || ctx.info.role === 'platform';
+  setView(html`<div class="page-head"><h1>Team</h1></div>
+    <div class="card"><h3 class="card-title">Admins</h3>
+      <div class="table-wrap"><table class="table cards"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+      ${data.members.map((m) => html`<tr><td data-label="Name"><b>${m.name}</b>${m.id === data.me ? html` <span class="chip">You</span>` : ''}</td><td data-label="Email">${m.email}</td><td data-label="Role">${m.role}</td>
+        <td data-label="Last sign-in" class="small">${m.last_login_at ? fmtDate(m.last_login_at) : '—'}</td>
+        <td class="actions-cell">${isOwner && m.id !== data.me ? html`<button class="btn btn-xs btn-danger" data-remove="${m.id}">Remove</button>` : ''}</td></tr>`)}
+      </tbody></table></div>
+      ${data.invites.length ? html`<h4 style="margin-top:1rem">Pending invites</h4><ul>${data.invites.map((i) => html`<li>${i.email} (${i.role}) · expires ${fmtDate(i.expires_at, { dateStyle: 'medium' })} ${isOwner ? html`<button class="link-btn small" data-revoke="${i.id}">Revoke</button>` : ''}</li>`)}</ul>` : ''}
+    </div>
+    ${isOwner ? html`<form class="card" id="invite-form" novalidate><h3 class="card-title">Invite a parent or coach</h3>
+      <div class="grid-2"><label class="field"><span>Email</span><input name="email" type="email" required></label>
+        <label class="field"><span>Role</span><select name="role"><option value="admin">Admin — manage pools & payments</option><option value="owner">Owner — also manage team</option></select></label></div>
+      <p class="error-text" data-error></p><div data-link-out></div>
+      <button class="btn btn-primary" type="submit">Send invite</button></form>` : html`<p class="muted">Only owners can invite other admins.</p>`}`);
+  on(view(), 'click', '[data-remove]', async (_e, b) => {
+    if (!(await confirmDialog({ title: 'Remove admin?', message: 'They will lose access to this site immediately.', confirmText: 'Remove', danger: true }))) return;
+    try { await api(`/admin/t/${T}/members/${b.dataset.remove}`, { method: 'DELETE' }); route(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on(view(), 'click', '[data-revoke]', async (_e, b) => { await api(`/admin/t/${T}/invites/${b.dataset.revoke}`, { method: 'DELETE' }); route(); });
+  $('#invite-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const r = await api(`/admin/t/${T}/members`, { method: 'POST', body: { email: f.email.value, role: f.role.value } });
+      if (r.link) {
+        f.querySelector('[data-link-out]').innerHTML = String(html`<div class="notice info small" style="margin-bottom:.75rem">Email isn't configured yet — share this invite link directly:<div class="copy-field" style="margin-top:.4rem"><input class="input" readonly value="${r.link}"><button type="button" class="btn btn-sm" data-copy="${r.link}">Copy</button></div></div>`);
+      } else { toast(r.added ? 'Admin added' : 'Invite sent', 'ok'); route(); }
+    } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
+  });
+}
+
+// ---------------- Account ----------------
+function account() {
+  const u = ctx.me.user;
+  setView(html`<div class="page-head"><h1>Account</h1></div>
+    <div class="grid-2" style="align-items:start;gap:1rem">
+      <form class="card" id="profile" novalidate><h3 class="card-title">Profile</h3>
+        <label class="field"><span>Name</span><input name="name" value="${u.name}" required></label>
+        <label class="field"><span>Email</span><input name="email" type="email" value="${u.email}" required>
+          ${!u.emailVerified ? html`<span class="hint">Not confirmed yet. <button type="button" class="link-btn" data-action="resend">Resend confirmation</button></span>` : ''}</label>
+        <p class="error-text" data-error></p><button class="btn btn-primary" type="submit">Save</button></form>
+      <form class="card" id="pw" novalidate><h3 class="card-title">Change password</h3>
+        <label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>
+        <label class="field"><span>New password</span><input name="next" type="password" autocomplete="new-password" minlength="8" required></label>
+        <p class="error-text" data-error></p><button class="btn btn-primary" type="submit">Update password</button></form>
+    </div>`);
+  $('#profile').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try { await api('/auth/profile', { method: 'PATCH', body: { name: f.name.value, email: f.email.value } }); toast('Saved', 'ok'); ctx.me = await loadMe(); } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
+  });
+  $('#pw').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try { await api('/auth/password', { method: 'POST', body: { current: f.current.value, next: f.next.value } }); toast('Password updated', 'ok'); f.reset(); } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
+  });
+  on(view(), 'click', '[data-action=resend]', async () => { await api('/auth/resend-verification', { method: 'POST' }); toast('Confirmation email sent', 'ok'); });
+}
+
+// ---------------- Router ----------------
+function highlightNav() {
+  const p = location.pathname.slice(ROOT.length) || '/';
+  for (const a of document.querySelectorAll('[data-nav]')) {
+    const n = a.dataset.nav;
+    const active = n === '/' ? p === '/' || /^\/contests\/\d+/.test(p) : p.startsWith(n);
+    if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+}
+
+async function route() {
+  const p = location.pathname.slice(ROOT.length) || '/';
+  highlightNav();
+  document.querySelector('.menu')?.remove();
+  freshView();
+  try {
+    if (p === '/' || p === '') return await dashboard();
+    if (p === '/contests/new') return (await import('./wizard.js')).wizard();
+    const m = /^\/contests\/(\d+)/.exec(p);
+    if (m) return (await import('./contest.js')).contestPage(Number(m[1]));
+    if (p === '/branding') return await branding();
+    if (p === '/team') return await team();
+    if (p === '/account') return account();
+    setView(html`<div class="empty"><h2>Page not found</h2><a class="btn" href="${ROOT}" data-link>Back to pools</a></div>`);
+  } catch (err) {
+    setView(html`<div class="notice danger">${err.message}</div>`);
+  }
+}
+
+async function init() {
+  ctx.me = await loadMe();
+  if (!ctx.me.user) return location.assign(`${boot.base}/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+  try {
+    ctx.info = await api(`/admin/t/${T}`);
+  } catch (err) {
+    app.innerHTML = String(html`<main class="auth-wrap"><div class="auth-card"><h1>No access</h1><p class="center">${err.message}</p>
+      <p class="center"><a class="btn" href="${boot.base}/login?logout=1">Sign in as someone else</a></p></div></main>`);
+    return;
+  }
+  layout();
+  on(document, 'click', 'a[data-link]', (e, a) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
+    e.preventDefault();
+    navigate(a.getAttribute('href'));
+  });
+  on(document, 'click', '[data-action=menu]', (_e, b) => userMenu(b));
+  on(document, 'click', '[data-action=logout]', async () => { await api('/auth/logout', { method: 'POST' }); location.assign(`${boot.base}/login`); });
+  on(document, 'click', '[data-copy]', async (_e, b) => { await navigator.clipboard?.writeText(b.dataset.copy); toast('Copied!', 'ok'); });
+  window.addEventListener('popstate', route);
+  setRouter(route);
+  route();
+}
+init();

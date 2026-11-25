@@ -1,0 +1,10 @@
+[Unit]
+Description=TeamPoolHub SQLite backup
+
+[Service]
+Type=oneshot
+User=teampoolhub
+Group=teampoolhub
+WorkingDirectory=/opt/teampoolhub/app
+EnvironmentFile=/etc/teampoolhub/teampoolhub.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning scripts/backup.js

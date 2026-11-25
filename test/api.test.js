@@ -1,0 +1,228 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tph-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATA_DIR = dir;
+process.env.BASE_DOMAIN = 'localhost';
+
+const { openDb } = await import('../server/db.js');
+const { createApp } = await import('../server/app.js');
+const { computeSquares, potInfo } = await import('../server/lib/squares.js');
+const { computePickem } = await import('../server/lib/pickem.js');
+const { csvCell, secureShuffle } = await import('../server/lib/util.js');
+const { default: request } = await import('supertest');
+
+let db;
+let app;
+let agent;
+let csrf;
+let contestId;
+const T = 'testteam';
+
+async function signup(a, email, slug) {
+  const r = await a.post('/api/auth/signup').send({ name: 'Pat Organizer', email, password: 'correct-horse-1', orgName: 'Test Team', slug });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.csrf;
+}
+
+before(async () => {
+  db = openDb(path.join(dir, 'test.db'));
+  app = createApp(db);
+  agent = request.agent(app);
+  csrf = await signup(agent, 'owner@example.com', T);
+  const r = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Test Pool', slug: 'pool',
+    settings: { price_cents: 1000, top_label: 'NFC', left_label: 'AFC', payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
+    games: [{ provider: 'manual', name: 'Big Game', home: { name: 'AFC Champ' }, away: { name: 'NFC Champ' } }],
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  contestId = r.body.contest.id;
+  const o = await agent.post(`/api/admin/t/${T}/c/${contestId}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  assert.equal(o.status, 200, JSON.stringify(o.body));
+});
+
+after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+const person = { fullName: 'Robert Smith', phone: '610-555-0123', playerName: 'Jones', paymentMethod: 'venmo', confirm: true };
+const reserve = (squares, extra = {}) => request(app).post(`/api/t/${T}/c/pool/reservations`).send({ ...person, squares, ...extra });
+
+test('board has exactly 100 squares, all available, digits hidden', async () => {
+  const r = await request(app).get(`/api/t/${T}/c/pool`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.squares.length, 100);
+  assert.ok(r.body.squares.every((s) => s.s === 'a'));
+  assert.equal(r.body.digits, null);
+  assert.equal(r.body.contest.topLabel, 'NFC');
+  assert.equal(r.body.contest.leftLabel, 'AFC');
+});
+
+test('reservation succeeds then duplicate gets 409', async () => {
+  const a = await reserve([0, 1]);
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  assert.match(a.body.order.reference, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal(a.body.order.amountCents, 2000);
+  const b = await reserve([1]);
+  assert.equal(b.status, 409);
+  assert.deepEqual(b.body.taken, [1]);
+});
+
+test('concurrent requests for one square produce exactly one reservation', async () => {
+  const results = await Promise.all(Array.from({ length: 8 }, () => reserve([50])));
+  const codes = results.map((r) => r.status).sort();
+  assert.equal(codes.filter((c) => c === 201).length, 1);
+  assert.equal(codes.filter((c) => c === 409).length, 7);
+  const n = db.get('SELECT COUNT(*) n FROM reservations WHERE contest_id = ? AND square_idx = 50 AND released_at IS NULL', contestId).n;
+  assert.equal(n, 1);
+});
+
+test('required fields cannot be bypassed via the API', async () => {
+  for (const bad of [{ fullName: '' }, { phone: '123' }, { playerName: '' }, { paymentMethod: 'bitcoin' }, { confirm: false }, { fullName: 'Cher' }]) {
+    const r = await reserve([70], bad);
+    assert.equal(r.status, 400, `expected 400 for ${JSON.stringify(bad)}`);
+  }
+  const r = await reserve([999]);
+  assert.equal(r.status, 400);
+});
+
+test('public board never leaks phone numbers or player surnames', async () => {
+  const r = await request(app).get(`/api/t/${T}/c/pool`);
+  const s = JSON.stringify(r.body);
+  assert.ok(!s.includes('555-0123'));
+  assert.ok(!s.includes('Jones'));
+  assert.equal(r.body.squares[0].n, 'Robert S.');
+  assert.equal(r.body.squares[0].s, 'u');
+});
+
+test('idempotency key returns the same order', async () => {
+  const a = await reserve([60], { idempotencyKey: 'abcdefgh1234' });
+  const b = await reserve([60], { idempotencyKey: 'abcdefgh1234' });
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 200);
+  assert.equal(a.body.order.reference, b.body.order.reference);
+});
+
+test('admin endpoints require auth, membership and CSRF', async () => {
+  assert.equal((await request(app).get(`/api/admin/t/${T}/c/${contestId}/orders`)).status, 401);
+  const other = request.agent(app);
+  const otherCsrf = await signup(other, 'intruder@example.com', 'otherteam');
+  assert.equal((await other.get(`/api/admin/t/${T}/c/${contestId}/orders`)).status, 403);
+  assert.equal((await other.post(`/api/admin/t/${T}/c/${contestId}/payment`).set('x-csrf-token', otherCsrf).send({ status: 'paid', orderId: 1 })).status, 403);
+  assert.equal((await agent.post(`/api/admin/t/${T}/c/${contestId}/payment`).send({ status: 'paid', orderId: 1 })).status, 403, 'missing CSRF');
+});
+
+test('payment transitions: unpaid -> paid -> unpaid, and release frees the square with history', async () => {
+  const orders = (await agent.get(`/api/admin/t/${T}/c/${contestId}/orders`)).body.orders;
+  const order = orders.find((o) => o.items.some((i) => i.square_idx === 0));
+  const item = order.items.find((i) => i.square_idx === 0);
+  let r = await agent.post(`/api/admin/t/${T}/c/${contestId}/payment`).set('x-csrf-token', csrf).send({ status: 'paid', itemIds: [item.id] });
+  assert.equal(r.status, 200);
+  let board = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+  assert.equal(board.squares[0].s, 'p');
+  assert.equal(board.counts.paid, 1);
+  r = await agent.post(`/api/admin/t/${T}/c/${contestId}/payment`).set('x-csrf-token', csrf).send({ status: 'unpaid', itemIds: [item.id] });
+  board = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+  assert.equal(board.squares[0].s, 'u');
+
+  await agent.post(`/api/admin/t/${T}/c/${contestId}/payment`).set('x-csrf-token', csrf).send({ status: 'paid', itemIds: [item.id] });
+  r = await agent.post(`/api/admin/t/${T}/c/${contestId}/release`).set('x-csrf-token', csrf).send({ itemIds: [item.id], confirm: true });
+  assert.equal(r.status, 409, 'paid release needs explicit confirmation');
+  r = await agent.post(`/api/admin/t/${T}/c/${contestId}/release`).set('x-csrf-token', csrf).send({ itemIds: [item.id], confirm: true, confirmPaid: true, reason: 'test' });
+  assert.equal(r.status, 200);
+  board = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+  assert.equal(board.squares[0].s, 'a');
+  const hist = db.get('SELECT released_at FROM reservations WHERE id = ?', item.id);
+  assert.ok(hist.released_at, 'history preserved');
+  assert.equal((await reserve([0])).status, 201, 'square can be re-reserved');
+});
+
+test('digits: blocked while open without confirm, each axis is a permutation, cannot be republished', async () => {
+  let r = await agent.post(`/api/admin/t/${T}/c/${contestId}/digits`).set('x-csrf-token', csrf).send({ confirm: true });
+  assert.equal(r.status, 409);
+  await agent.post(`/api/admin/t/${T}/c/${contestId}/status`).set('x-csrf-token', csrf).send({ status: 'closed' });
+  assert.equal((await reserve([80])).status, 409, 'closed pool rejects reservations');
+  r = await agent.post(`/api/admin/t/${T}/c/${contestId}/digits`).set('x-csrf-token', csrf).send({ confirm: true });
+  assert.equal(r.status, 200);
+  for (const axis of ['top', 'left']) assert.deepEqual([...r.body.digits[axis]].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  r = await agent.post(`/api/admin/t/${T}/c/${contestId}/digits`).set('x-csrf-token', csrf).send({ confirm: true });
+  assert.equal(r.status, 409);
+});
+
+test('manual scoring determines quarter winners automatically', async () => {
+  const games = (await agent.get(`/api/admin/t/${T}/c/${contestId}`)).body.games;
+  const r = await agent.patch(`/api/admin/t/${T}/c/${contestId}/games/${games[0].id}`).set('x-csrf-token', csrf)
+    .send({ homeLines: [7, 3, 0, 7], awayLines: [0, 10, 7, 3], state: 'post', period: 4 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const board = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+  assert.equal(board.contest.status, 'final');
+  assert.equal(board.periods.length, 4);
+  assert.ok(board.periods.every((p) => p.complete));
+  const final = board.periods.find((p) => p.key === 'final');
+  assert.equal(final.top, 20); // away (top) total
+  assert.equal(final.left, 17);
+  const results = db.all('SELECT * FROM results WHERE contest_id = ?', contestId);
+  assert.equal(results.length, 4);
+});
+
+test('computeSquares rolls unsold winners to the next period', () => {
+  const settings = { grid: 10, price_cents: 1000, top_side: 'away', payouts: { mode: 'percent', basis: 'full', pool_percent: 100, periods: { q1: 25, q2: 25, q3: 25, final: 25 }, unsold: 'rollover' },
+    digits: { top: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], left: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], published_at: 'x' } };
+  const game = { state: 'post', period: 4, homeScore: 14, awayScore: 3, homeLines: [7, 0, 7, 0], awayLines: [0, 3, 0, 0] };
+  // q1: away 0, home 7 -> row 7 col 0 = idx 70 (unsold); q2: away 3 home 7 -> idx 73 (sold)
+  const res = computeSquares(settings, game, [{ id: 1, square_idx: 73, payment_status: 'paid', order_id: 9, display_name: 'Win N.' }]);
+  const [q1, q2] = res.periods;
+  assert.equal(q1.square, 70);
+  assert.ok(q1.rolled);
+  assert.equal(q2.square, 73);
+  assert.equal(q2.winner.name, 'Win N.');
+  assert.equal(q2.amount, 50000, 'q2 gets its own 25% plus rolled q1');
+  assert.equal(potInfo(settings, 1).prizePool, 100000);
+});
+
+test('5x5 grid maps two digits per cell', () => {
+  const settings = { grid: 5, price_cents: 100, top_side: 'home', payouts: { mode: 'percent', basis: 'sold', pool_percent: 50, periods: { q1: 0, q2: 0, q3: 0, final: 100 }, unsold: 'house' },
+    digits: { top: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], left: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], published_at: 'x' } };
+  const game = { state: 'post', period: 4, homeScore: 21, awayScore: 10, homeLines: [], awayLines: [] };
+  const res = computeSquares(settings, game, []);
+  // top=home 21 -> digit 1 at pos 8 -> col 4; left=away 10 -> digit 0 at pos 0 -> row 0
+  assert.equal(res.periods[0].square, 4);
+  assert.ok(res.periods[0].house);
+});
+
+test('pickem ranking, tiebreaker and split payouts', () => {
+  const games = [{ id: 1, state: 'post', homeScore: 20, awayScore: 10, startTime: '2026-01-01' }, { id: 2, state: 'post', homeScore: 3, awayScore: 30, startTime: '2026-01-02' }];
+  const entries = [
+    { id: 1, tiebreaker: 30, picks: { 1: { pick: 'home' }, 2: { pick: 'away' } } },
+    { id: 2, tiebreaker: 40, picks: { 1: { pick: 'home' }, 2: { pick: 'away' } } },
+    { id: 3, tiebreaker: 33, picks: { 1: { pick: 'away' }, 2: { pick: 'away' } } },
+  ];
+  const r = computePickem({ scoring: 'straight', tiebreaker: true, price_cents: 1000, payouts: { pool_percent: 100, places: [70, 30] } }, games, entries);
+  assert.deepEqual(r.rows.map((x) => x.id), [1, 2, 3]);
+  assert.equal(r.rows[0].payout, 2100);
+  assert.equal(r.rows[1].payout, 900);
+  assert.ok(r.allFinal);
+});
+
+test('CSV cells are protected from formula injection', () => {
+  assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
+  assert.equal(csvCell('+1'), "'+1");
+  assert.equal(csvCell('a,b'), '"a,b"');
+});
+
+test('secure shuffle returns a permutation', () => {
+  const p = secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual([...p].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test('pages render for apex, tenant subdomain and contest', async () => {
+  assert.equal((await request(app).get('/').set('Host', 'localhost')).status, 200);
+  const home = await request(app).get('/').set('Host', `${T}.localhost`);
+  assert.equal(home.status, 200);
+  assert.match(home.text, /"tenant"/);
+  const c = await request(app).get('/pool').set('Host', `${T}.localhost`);
+  assert.equal(c.status, 200);
+  assert.equal((await request(app).get('/nope').set('Host', `${T}.localhost`)).status, 404);
+});
