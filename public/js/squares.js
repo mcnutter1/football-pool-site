@@ -112,7 +112,7 @@ export class SquaresView {
         else if (p.complete && p.pending) { who = html`<span class="muted">Awaiting numbers</span>`; }
         else if (i === liveIdx && live) { who = html`<span class="no-print">Leading: <b>${live.name || (live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
         return html`<div class="period ${cls}">
-          <div class="p-label">${p.periodLabel || p.label}</div>
+          <div class="p-label"><span class="pl-full">${p.periodLabel || p.label}</span><span class="pl-short">${String(p.short || '').replace(/^G\d+ /, '')}</span></div>
           <div class="p-amt">${money(p.amount)}</div>
           <div class="p-who">${who}</div>
           ${p.complete && p.top != null ? html`<div class="p-score">${b.contest.topLabel.split(' ')[0]} ${p.top} · ${b.contest.leftLabel.split(' ')[0]} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
@@ -121,7 +121,8 @@ export class SquaresView {
       })}</div>`;
     };
     if (!multi) return html`${this.printKey(b)}${strip(0)}`;
-    return html`${this.printKey(b)}<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
+    const active = this.numbersGameIndex(b);
+    return html`${this.printKey(b)}<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip ${gi === active ? 'gs-active' : ''}"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
   }
 
   /** Which game's numbers the board is showing (per-game numbers mode). */
@@ -158,6 +159,9 @@ export class SquaresView {
       }
     }
     return html`
+      ${b.digitsByGame ? html`<div class="num-switch no-print" role="group" aria-label="Show numbers for">
+        <span class="small muted">Game:</span>${b.games.map((g, k) => html`<button type="button" class="${k === gi ? 'on' : ''}" data-numgame="${k}" aria-pressed="${k === gi}">G${k + 1}<span class="ns-teams"> ${g.away.abbr} @ ${g.home.abbr}</span>${g.state === 'in' || g.state === 'half' ? ' \u25cf' : ''}</button>`)}</div>
+` : ''}
       <div class="board-tools">
         <div class="legend" aria-label="Legend">
           <span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>
@@ -174,9 +178,7 @@ export class SquaresView {
           </div>
         </div>
       </div>
-      ${b.digitsByGame ? html`<div class="num-switch no-print" role="group" aria-label="Show numbers for">
-        <span class="small muted">Numbers for:</span>${b.games.map((g, k) => html`<button type="button" class="${k === gi ? 'on' : ''}" data-numgame="${k}" aria-pressed="${k === gi}">G${k + 1} ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' \u25cf' : ''}</button>`)}</div>
-` : ''}
+
       ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason} Tap any square for details.</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>`}
       <div class="board-scroller">
         <div class="board n${n} ${c.showPlayer ? 'has-player' : ''} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>

@@ -1,5 +1,5 @@
 // Public contest page (squares or pick'em).
-import { $, api, boot, html, liveFeed, money, on, siteHeader, teamBadge, toast, gameStateLabel, fmtDate, loadMe } from './core.js';
+import { $, api, boot, html, liveFeed, money, on, sheet, siteHeader, teamBadge, toast, gameStateLabel, fmtDate, loadMe } from './core.js';
 import { mineHtml, payPanel } from './checkout.js';
 import { SquaresView } from './squares.js';
 import { PickemView } from './pickem.js';
@@ -9,13 +9,7 @@ const C = boot.contestSlug;
 const API = `/t/${T}/c/${C}`;
 const app = $('#app');
 
-const state = { board: null, rev: -1, mine: null, tab: 'board', view: null };
-
-function tabsFor(type) {
-  return type === 'squares'
-    ? [['board', 'Board'], ['info', 'Payouts & Rules'], ['pay', 'How to Pay'], ['mine', 'My Squares']]
-    : [['board', 'Make Picks'], ['standings', 'Standings'], ['info', 'Payouts & Rules'], ['pay', 'Pay'], ['mine', 'Mine']];
-}
+const state = { board: null, rev: -1, mine: null, tab: 'board', view: null, overlay: null };
 
 function frame(b) {
   const c = b.contest;
@@ -25,22 +19,25 @@ function frame(b) {
     ${c.isDemo ? html`<div class="demo-banner no-print">DEMO POOL — simulated game, not real money</div>` : ''}
     ${c.status === 'draft' ? html`<div class="preview-banner no-print">Preview — this pool is a draft and is only visible to admins.</div>` : ''}
     ${siteHeader(b.tenant, { title: c.title, sub: c.subtitle, actions })}
-    <main id="main" class="contest" data-tab="board">
+    <main id="main" class="contest t-${c.type}" data-tab="board">
       <div class="main">
-        <div id="scorebug"></div>
-        <div id="stats"></div>
+        <div class="top-row">
+          <div id="scorebug"></div>
+          <div class="stat-bar">
+            <div id="stats"></div>
+            <div class="quick no-print">
+              <button type="button" class="quick-btn" data-action="open-info"><i aria-hidden="true">💵</i><span>Payments &amp; Payouts</span></button>
+              <button type="button" class="quick-btn" data-action="open-mine"><i aria-hidden="true">★</i><span>My ${c.type === 'squares' ? 'Squares' : 'Entries'}</span><b class="count hidden" id="mine-count"></b></button>
+            </div>
+          </div>
+        </div>
         <div id="periods"></div>
-        <nav class="tabs mobile-tabs no-print" role="tablist" aria-label="Pool sections">
-          ${tabsFor(c.type).map(([k, l]) => html`<button role="tab" data-tab="${k}" aria-selected="${k === 'board'}">${l}${k === 'mine' ? html`<span class="count hidden" id="mine-count"></span>` : ''}</button>`)}
-        </nav>
+        ${c.type === 'pickem' ? html`<nav class="tabs mobile-tabs no-print" role="tablist" aria-label="Pool sections">
+          ${[['board', 'Make Picks'], ['standings', 'Standings']].map(([k, l]) => html`<button role="tab" data-tab="${k}" aria-selected="${k === 'board'}">${l}</button>`)}
+        </nav>` : ''}
         <section class="sec sec-board" id="sec-board"></section>
         ${c.type === 'pickem' ? html`<section class="sec sec-standings" id="sec-standings"></section>` : ''}
-        <section class="sec sec-info" id="sec-info"></section>
       </div>
-      <aside class="side">
-        <section class="sec sec-pay" id="sec-pay"></section>
-        <section class="sec sec-mine" id="sec-mine" style="margin-top:1rem"></section>
-      </aside>
     </main>
     <footer class="site-footer no-print">
       <p>${b.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a></p>
@@ -117,19 +114,38 @@ function infoSection(b) {
 function render() {
   const b = state.board;
   $('#scorebug').innerHTML = String(scorebug(b));
-  $('#sec-info').innerHTML = String(infoSection(b));
-  $('#sec-pay').innerHTML = String(payPanel(b.contest));
   state.view.update(b);
   renderMine();
+  if (state.overlay?.kind === 'info') state.overlay.s.setBody(infoOverlay(b));
+}
+
+function infoOverlay(b) {
+  return html`<div class="info-overlay">
+    <div class="io-pay">${payPanel(b.contest)}</div>
+    <div class="io-info">${infoSection(b)}</div>
+  </div>`;
+}
+
+function mineOverlay() {
+  return html`${mineHtml(state.board.contest, state.mine?.orders || null)}${state.view.watchHtml?.() || ''}`;
 }
 
 function renderMine() {
-  const el = $('#sec-mine');
-  if (!el) return;
-  el.innerHTML = String(mineHtml(state.board.contest, state.mine?.orders || null)) + String(state.view.watchHtml?.() || '');
   const n = state.board.mineCount ?? state.board.entries?.filter((e) => e.mine).length ?? 0;
   const cnt = $('#mine-count');
   if (cnt) { cnt.textContent = n; cnt.classList.toggle('hidden', !n); }
+  if (state.overlay?.kind === 'mine') state.overlay.s.setBody(mineOverlay());
+}
+
+function openOverlay(kind) {
+  state.overlay?.s.close();
+  const c = state.board.contest;
+  const s = kind === 'info'
+    ? sheet({ title: 'Payments & Payouts', body: infoOverlay(state.board), wide: true, onClose: () => { state.overlay = null; } })
+    : sheet({ title: `My ${c.type === 'squares' ? 'Squares' : 'Entries'}`, body: mineOverlay(), onClose: () => { state.overlay = null; } });
+  s.el.classList.add(`overlay-${kind}`);
+  state.overlay = { kind, s };
+  if (kind === 'mine') refreshMine();
 }
 
 export async function refresh() {
@@ -148,7 +164,6 @@ function setTab(tab) {
   state.tab = tab;
   $('#main').dataset.tab = tab;
   for (const btn of document.querySelectorAll('.mobile-tabs [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
-  if (tab === 'mine' && !state.mine) refreshMine();
 }
 
 async function init() {
@@ -164,16 +179,21 @@ async function init() {
     refreshMine();
     if (boot.print) setTimeout(() => window.print(), 600);
 
-    on(app, 'click', '[data-tab]', (_e, el) => { setTab(el.dataset.tab); window.scrollTo({ top: $('.mobile-tabs').offsetTop - 4, behavior: 'smooth' }); });
+    on(app, 'click', '.mobile-tabs [data-tab]', (_e, el) => { setTab(el.dataset.tab); window.scrollTo({ top: $('.mobile-tabs').offsetTop - 4, behavior: 'smooth' }); });
     on(app, 'click', '[data-action=print]', () => window.print());
-    on(app, 'click', '[data-action=share]', async () => {
+    on(app, 'click', '[data-action=open-info]', () => openOverlay('info'));
+    on(app, 'click', '[data-action=open-mine]', () => openOverlay('mine'));
+    // Overlay sheets live outside #app, so delegate their actions from the document.
+    const root = document.body;
+    on(root, 'click', '[data-action=share]', async () => {
       const url = b.contest.url;
       if (navigator.share) { try { await navigator.share({ title: b.contest.title, url }); return; } catch { /* cancelled */ } }
       await navigator.clipboard?.writeText(url);
       toast('Link copied!', 'ok');
     });
-    on(app, 'click', '[data-action=highlight-mine]', () => { setTab('board'); state.view.highlightMine?.(); });
-    on(app, 'submit', '[data-form=claim]', async (e, form) => {
+    on(root, 'click', '[data-action=highlight-mine]', () => { state.overlay?.s.close(); setTab('board'); state.view.highlightMine?.(); });
+    on(root, 'click', '.overlay-mine [data-detail]', (_e, el) => { state.overlay?.s.close(); state.view.detail?.(Number(el.dataset.detail)); });
+    on(root, 'submit', '[data-form=claim]', async (e, form) => {
       e.preventDefault();
       try {
         await api(`${API}/claim`, { method: 'POST', body: { reference: form.reference.value.trim().toUpperCase(), phoneLast4: form.phoneLast4.value.trim() } });
