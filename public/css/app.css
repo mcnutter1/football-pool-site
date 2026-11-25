@@ -187,7 +187,7 @@ p { margin: 0 0 .8em; }
 @media (max-width: 560px) {
   .contest { padding: .5rem; }
   .board-scroller { padding: 4px; }
-  .board { --label-w: 18px; --digit-w: 24px; gap: 2px; }
+  .board { --label-w: clamp(24px, 6.5cqw, 34px); --digit-w: 24px; gap: 2px; }
 }
 .sec-info .card + .card, .sec-standings .card { margin-top: 1rem; }
 
@@ -232,16 +232,22 @@ p { margin: 0 0 .8em; }
 
 /* ---------- Squares board ---------- */
 .board-tools { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; flex-wrap: wrap; }
-.board-scroller { overflow: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); padding: .5rem; overscroll-behavior-x: contain; }
+.board-scroller { container-type: inline-size; overflow: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); padding: .5rem; overscroll-behavior-x: contain; }
 .board {
-  --n: 10; --cell: minmax(0, 1fr); --label-w: 26px; --digit-w: clamp(22px, 5vw, 40px);
+  --n: 10; --cell: minmax(0, 1fr); --label-w: clamp(28px, 6.5cqw, 52px); --digit-w: clamp(22px, 5vw, 40px);
   display: grid; grid-template-columns: var(--label-w) var(--digit-w) repeat(var(--n), var(--cell)); grid-template-rows: auto var(--digit-w) repeat(var(--n), auto);
   gap: 3px; min-width: 300px; user-select: none; -webkit-user-select: none;
 }
 .board.zoom { --cell: 68px; width: max-content; }
 .board.n5.zoom { --cell: 110px; }
-.board .top-title { grid-column: 3 / -1; grid-row: 1; text-align: center; font-family: var(--font-head); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: clamp(.8rem, 2.4vw, 1.15rem); padding: .15rem 0 .3rem; color: var(--ink); }
-.board .left-title { grid-column: 1; grid-row: 3 / -1; writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; font-family: var(--font-head); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: clamp(.8rem, 2.4vw, 1.15rem); color: var(--ink); display: flex; align-items: center; justify-content: center; }
+.board .top-title, .board .left-title {
+  display: flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden;
+  font-family: var(--font-head); font-weight: 700; text-transform: uppercase; line-height: 1;
+  font-size: clamp(.95rem, 4.2cqw, 2.1rem); letter-spacing: clamp(.12em, 1.4cqw, .45em);
+  background: var(--brand); color: var(--brand-ink); border-radius: 6px; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .18);
+}
+.board .top-title { grid-column: 3 / -1; grid-row: 1; min-height: var(--label-w); padding: .2rem .5rem; margin-bottom: 2px; }
+.board .left-title { grid-column: 1; grid-row: 3 / -1; writing-mode: vertical-rl; transform: rotate(180deg); padding: .5rem .2rem; margin-right: 2px; box-shadow: inset -3px 0 0 rgba(0, 0, 0, .18); }
 .board .corner { grid-column: 2; grid-row: 2; }
 .board .digit { display: grid; place-items: center; background: var(--dark); color: var(--dark-ink); font-family: var(--font-head); font-weight: 700; font-size: clamp(.85rem, 2.8vw, 1.3rem); border-radius: 6px; min-height: var(--digit-w); }
 .board .digit-wrap { display: flex; min-width: 0; }
@@ -271,6 +277,10 @@ p { margin: 0 0 .8em; }
 @keyframes live-ring { 0%, 100% { box-shadow: 0 0 0 2px #fff, 0 0 0 5px var(--brand); } 50% { box-shadow: 0 0 0 2px #fff, 0 0 0 9px color-mix(in srgb, var(--brand) 40%, transparent); } }
 @keyframes pop { 50% { transform: scale(1.1); } }
 .board.n5 .square { font-size: clamp(.7rem, 2.4vw, 1rem); }
+/* Tiny phone cells: drop the corner number and status word (outline color + aria-label still convey status). */
+@container (max-width: 560px) {
+  .board:not(.zoom):not(.n5) .square .corner-num, .board:not(.zoom):not(.n5) .square.locked .st { display: none; }
+}
 .board.n5 .square .nm { font-size: clamp(.6rem, 2.2vw, .95rem); }
 .board.n5 .digit { font-size: clamp(.7rem, 2.2vw, 1.05rem); }
 .closed-note { margin: .5rem 0 0; }
