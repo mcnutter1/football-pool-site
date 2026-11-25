@@ -108,7 +108,7 @@ function render() {
 function renderMine() {
   const el = $('#sec-mine');
   if (!el) return;
-  el.innerHTML = String(mineHtml(state.board.contest, state.mine?.orders || null));
+  el.innerHTML = String(mineHtml(state.board.contest, state.mine?.orders || null)) + String(state.view.watchHtml?.() || '');
   const n = state.board.mineCount ?? state.board.entries?.filter((e) => e.mine).length ?? 0;
   const cnt = $('#mine-count');
   if (cnt) { cnt.textContent = n; cnt.classList.toggle('hidden', !n); }

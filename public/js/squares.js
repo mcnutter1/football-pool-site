@@ -4,18 +4,43 @@ import { participantFields, readParticipant, receiptHtml, wireParticipantForm } 
 
 const STATE_CLASS = { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid' };
 
+const initials = (name) => {
+  const p = String(name || '').replace(/\./g, '').trim().split(/\s+/).filter(Boolean);
+  if (!p.length) return '';
+  return (p.length > 1 ? p[0][0] + p[p.length - 1][0] : p[0].slice(0, 2)).toUpperCase();
+};
+
 export class SquaresView {
   constructor(ctx) {
     this.ctx = ctx;
     this.key = `tph_sel_${boot.tenant.slug}_${boot.contestSlug}`;
+    this.watchKey = `tph_watch_${boot.tenant.slug}_${boot.contestSlug}`;
     this.selected = new Set(store.get(this.key, []));
+    this.watch = new Set(store.get(this.watchKey, []));
     this.zoom = store.get('tph_zoom', false);
-    this.dim = false;
+    this.dim = null; // null | 'mine' | 'watch'
     this.bound = false;
     this.submitting = false;
+    this.seenWins = null;
   }
 
   saveSel() { store.set(this.key, [...this.selected]); }
+  saveWatch() { store.set(this.watchKey, [...this.watch]); }
+
+  /** Toast when a period ends on one of my or watched squares. */
+  alertWins(b) {
+    const wins = new Set(b.periods.filter((p) => p.complete && p.square != null).map((p) => `${p.key}:${p.square}`));
+    if (this.seenWins) {
+      for (const p of b.periods) {
+        const k = `${p.key}:${p.square}`;
+        if (!p.complete || p.square == null || this.seenWins.has(k)) continue;
+        const sq = b.squares[p.square];
+        if (sq?.m) toast(`🏆 Your square #${p.square + 1} won ${p.label}!`, 'ok');
+        else if (this.watch.has(p.square)) toast(`👁 Square #${p.square + 1}${sq?.n ? ` (${sq.n})` : ''} won ${p.label}!`, 'ok');
+      }
+    }
+    this.seenWins = wins;
+  }
 
   update(b) {
     const lost = [];
@@ -26,6 +51,7 @@ export class SquaresView {
     if (!b.accepting && this.selected.size) this.selected.clear();
     if (lost.length) toast(`Square${lost.length > 1 ? 's' : ''} #${lost.join(', #')} ${lost.length > 1 ? 'were' : 'was'} just taken by someone else.`, 'err');
     this.saveSel();
+    this.alertWins(b);
     $('#stats').innerHTML = String(this.statsHtml(b));
     $('#periods').innerHTML = String(this.periodsHtml(b));
     $('#sec-board').innerHTML = String(this.boardSection(b));
@@ -90,17 +116,19 @@ export class SquaresView {
           <span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>
           <span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>
           ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
+          ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
         </div>
         <div class="row" style="gap:.4rem">
-          ${b.mineCount ? html`<button class="btn btn-xs ${this.dim ? 'btn-dark' : ''}" data-action="toggle-dim" aria-pressed="${this.dim}">★ Mine (${b.mineCount})</button>` : ''}
+          ${b.mineCount ? html`<button class="btn btn-xs ${this.dim === 'mine' ? 'btn-dark' : ''}" data-action="dim" data-mode="mine" aria-pressed="${this.dim === 'mine'}">★ Mine (${b.mineCount})</button>` : ''}
+          ${this.watch.size ? html`<button class="btn btn-xs ${this.dim === 'watch' ? 'btn-dark' : ''}" data-action="dim" data-mode="watch" aria-pressed="${this.dim === 'watch'}">👁 Watching (${this.watch.size})</button>` : ''}
           <div class="seg" role="group" aria-label="Board size">
             <button data-action="fit" aria-pressed="${!this.zoom}">Fit</button><button data-action="zoom" aria-pressed="${this.zoom}">Zoom</button>
           </div>
         </div>
       </div>
-      ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason}</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap the gray squares you want, then tap <b>Continue</b>. You can pick up to ${c.maxPerOrder} at a time.</p>`}
+      ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason} Tap any square for details.</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>`}
       <div class="board-scroller">
-        <div class="board n${n} ${this.zoom ? 'zoom' : ''} ${this.dim ? 'dim-others' : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
+        <div class="board n${n} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
       </div>
       ${!d ? html`<p class="small muted no-print" style="margin-top:.5rem">🎲 The numbers (0–9) for each row and column are drawn randomly after the board closes.</p>` : ''}`;
   }
@@ -118,10 +146,10 @@ export class SquaresView {
       label = `Square ${num}, ${selected ? 'selected' : 'available'}`;
     } else {
       const status = sq.s === 'p' ? 'Paid' : 'Unpaid';
-      inner = html`<span class="corner-num">${num}</span><span style="min-width:0;max-width:100%"><span class="nm">${sq.n || 'Reserved'}</span><span class="st">${status}</span></span>`;
-      label = `Square ${num}, reserved${sq.n ? ` by ${sq.n}` : ''}, ${status.toLowerCase()}${sq.m ? ', yours' : ''}`;
+      inner = html`<span class="corner-num">${num}</span><span style="min-width:0;max-width:100%"><span class="nm">${sq.n || 'Reserved'}</span><span class="ini" aria-hidden="true">${sq.n ? initials(sq.n) : '•'}</span><span class="st">${status}</span></span>`;
+      label = `Square ${num}, reserved${sq.n ? ` by ${sq.n}` : ''}, ${status.toLowerCase()}${sq.m ? ', yours' : ''}${this.watch.has(i) ? ', watching' : ''}`;
     }
-    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${sq.w ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
+    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${this.watch.has(i) ? 'watched' : ''} ${sq.w ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
       style="grid-row:${row};grid-column:${col}" data-i="${i}" data-r="${row}" data-c="${col}" aria-label="${label}" aria-pressed="${selected}">${inner}${w}</button>`;
   }
 
@@ -138,37 +166,109 @@ export class SquaresView {
   }
 
   highlightMine() {
-    this.dim = true;
+    this.dim = 'mine';
     this.update(this.ctx.board);
     document.querySelector('.square.mine')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  }
+
+  toggleWatch(i) {
+    if (this.watch.has(i)) this.watch.delete(i); else this.watch.add(i);
+    this.saveWatch();
+    if (!this.watch.size && this.dim === 'watch') this.dim = null;
+    this.update(this.ctx.board);
+    this.ctx.refreshMine?.();
+  }
+
+  /** Detail sheet for any square: owner, status, its numbers, results and watch toggle. */
+  detail(i) {
+    const b = this.ctx.board;
+    const c = b.contest;
+    const n = c.grid;
+    const sq = b.squares[i];
+    const r = Math.floor(i / n);
+    const col = i % n;
+    const d = b.digits;
+    const topD = d ? d.top[col].join(' or ') : null;
+    const leftD = d ? d.left[r].join(' or ') : null;
+    const wins = b.periods.filter((p) => p.complete && p.square === i);
+    const leading = b.live && b.live.square === i;
+    const status = sq.s === 'a' ? 'Available' : sq.s === 'p' ? 'Reserved · Paid' : 'Reserved · Unpaid';
+    const watched = this.watch.has(i);
+    const s = sheet({
+      title: `Square #${i + 1}`,
+      body: html`<div class="sq-detail">
+        <div class="sq-detail-head">
+          <span class="square ${STATE_CLASS[sq.s]} sq-detail-chip">${sq.s === 'a' ? html`<span class="num">${i + 1}</span>` : html`<span class="nm">${sq.n ? initials(sq.n) : '•'}</span>`}</span>
+          <div><div class="sq-detail-name">${sq.s === 'a' ? 'Open square' : sq.n || 'Reserved'}${sq.m ? ' ★' : ''}</div>
+            <div class="small muted">${status}${sq.m ? ' · This is your square' : ''}</div></div>
+        </div>
+        ${leading ? html`<p class="notice ok small">🔥 Currently leading — ${c.topLabel} ${b.live.top}, ${c.leftLabel} ${b.live.left}</p>` : ''}
+        ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}</p>` : ''}
+        <dl class="kv" style="margin:1rem 0">
+          <dt>Row / column</dt><dd>Row ${r + 1}, column ${col + 1}</dd>
+          <dt>${c.topLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${topD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
+          <dt>${c.leftLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${leftD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
+        </dl>
+        ${d ? html`<p class="small muted">This square wins a period when the last digit of the ${c.topLabel} score is ${topD} and the ${c.leftLabel} score is ${leftD} at the end of it.</p>` : ''}
+        <div class="sheet-foot" style="flex-wrap:wrap">
+          ${sq.s !== 'a' && !sq.m ? html`<button class="btn ${watched ? '' : 'btn-dark'} grow" data-watch-toggle="${i}">${watched ? 'Stop watching' : '👁 Watch this square'}</button>` : ''}
+          ${sq.s === 'a' && b.accepting ? html`<button class="btn btn-primary grow" data-select="${i}">${this.selected.has(i) ? 'Remove from my picks' : 'Pick this square'}</button>` : ''}
+          <button class="btn grow" data-close-detail>Close</button>
+        </div>
+      </div>`,
+    });
+    s.el.addEventListener('click', (e) => {
+      const w = e.target.closest('[data-watch-toggle]');
+      if (w) { this.toggleWatch(i); s.close(); toast(this.watch.has(i) ? `👁 Watching #${i + 1}` : `Stopped watching #${i + 1}`); }
+      if (e.target.closest('[data-select]')) { s.close(); this.toggleSelect(i); }
+      if (e.target.closest('[data-close-detail]')) s.close();
+    });
+  }
+
+  toggleSelect(i) {
+    const b = this.ctx.board;
+    if (this.selected.has(i)) this.selected.delete(i);
+    else {
+      if (this.selected.size >= b.contest.maxPerOrder) { toast(`You can pick up to ${b.contest.maxPerOrder} squares at a time.`); return; }
+      this.selected.add(i);
+      navigator.vibrate?.(8);
+    }
+    this.saveSel();
+    const el = document.querySelector(`.square[data-i="${i}"]`);
+    if (el) el.outerHTML = String(this.squareHtml(b, b.squares[i], el.dataset.r, el.dataset.c, el.classList.contains('live')));
+    this.renderBar();
+  }
+
+  /** Extra card for the "My squares" tab. */
+  watchHtml() {
+    const b = this.ctx.board;
+    if (!this.watch.size) return '';
+    const list = [...this.watch].sort((a, z) => a - z).filter((i) => b.squares[i]);
+    return html`<div class="card" style="margin-top:1rem"><h3 class="card-title">👁 Watching</h3>
+      <div class="mine-list">${list.map((i) => {
+        const sq = b.squares[i];
+        const wins = b.periods.filter((p) => p.complete && p.square === i);
+        return html`<button class="mine-item" style="text-align:left;background:#fff;cursor:pointer" data-detail="${i}">
+          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Reserved')}</b>${b.live?.square === i ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
+          ${wins.length ? html`<span class="small">🏆 ${wins.map((p) => p.short).join(', ')}</span>` : ''}</button>`;
+      })}</div></div>`;
   }
 
   bind() {
     this.bound = true;
     const app = $('#app');
-    on(app, 'click', '.square', (_e, el) => {
+    on(app, 'click', '.square[data-i]', (_e, el) => {
       const b = this.ctx.board;
       const i = Number(el.dataset.i);
       const sq = b.squares[i];
-      if (sq.s !== 'a') {
-        toast(`#${i + 1} · ${sq.n || 'Reserved'} · ${sq.s === 'p' ? 'Paid' : 'Unpaid'}${sq.m ? ' · yours ★' : ''}`);
-        return;
-      }
-      if (!b.accepting) { toast(b.acceptingReason || 'This pool is not accepting entries.'); return; }
-      if (this.selected.has(i)) this.selected.delete(i);
-      else {
-        if (this.selected.size >= b.contest.maxPerOrder) { toast(`You can pick up to ${b.contest.maxPerOrder} squares at a time.`); return; }
-        this.selected.add(i);
-        navigator.vibrate?.(8);
-      }
-      this.saveSel();
-      el.outerHTML = String(this.squareHtml(b, sq, el.dataset.r, el.dataset.c, el.classList.contains('live')));
-      this.renderBar();
+      if (sq.s !== 'a' || !b.accepting) { this.detail(i); return; }
+      this.toggleSelect(i);
     });
+    on(app, 'click', '[data-detail]', (_e, el) => this.detail(Number(el.dataset.detail)));
     on(app, 'click', '[data-action=clear-sel]', () => { this.selected.clear(); this.saveSel(); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=fit]', () => { this.zoom = false; store.set('tph_zoom', false); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=zoom]', () => { this.zoom = true; store.set('tph_zoom', true); this.update(this.ctx.board); });
-    on(app, 'click', '[data-action=toggle-dim]', () => { this.dim = !this.dim; this.update(this.ctx.board); });
+    on(app, 'click', '[data-action=dim]', (_e, el) => { this.dim = this.dim === el.dataset.mode ? null : el.dataset.mode; this.update(this.ctx.board); });
     on(app, 'click', '[data-action=checkout]', () => this.checkout());
   }
 
