@@ -112,7 +112,7 @@ async function signup() {
     timer = setTimeout(async () => {
       const r = await api(`/auth/slug-available?slug=${encodeURIComponent(s)}`).catch(() => null);
       if (!r || form.slug.value.toLowerCase() !== s) return;
-      status.innerHTML = String(html`<b>${boot.wildcard ? `${s}.${domain}` : `${domain}/${s}`}</b> — ${r.available ? html`<span class="ok">available ✓</span>` : html`<span class="bad">not available</span>`}`);
+      status.innerHTML = String(html`<b>${s}.${domain}</b> — ${r.available ? html`<span class="ok">available ✓</span>` : html`<span class="bad">not available</span>`}`);
     }, 250);
   };
   form.orgName.addEventListener('input', () => {
