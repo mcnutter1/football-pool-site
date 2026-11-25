@@ -617,25 +617,46 @@ p { margin: 0 0 .8em; }
 .mk-steps span { opacity: .8; }
 .mk-footer { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 1.5rem clamp(1rem, 4vw, 3rem); border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
 
-/* ---------- Print ---------- */
+/* ---------- Print: one landscape page — board on the left (sized to page height), game + payouts on the right ---------- */
 @media print {
-  @page { size: landscape; margin: 10mm; }
+  @page { size: landscape; margin: 8mm; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { background: #fff; }
-  .no-print, .checkout-bar, .tabs, .toasts, .site-footer, .board-tools, .demo-banner, .preview-banner, .head-actions, .side, .admin-side, .admin-mobile-nav { display: none !important; }
+  html, body { background: #fff; font-size: 11px; min-height: 0; }
+  .no-print, .checkout-bar, .tabs, .toasts, .site-footer, .board-tools, .demo-banner, .preview-banner, .head-actions, .side, .admin-side, .admin-mobile-nav, #stats { display: none !important; }
   .contest .sec { display: none !important; }
   .contest .sec-board, .contest .sec-standings { display: block !important; }
   .contest { display: block; padding: 0; max-width: none; }
-  .site-header { border-bottom-width: 4px; }
-  .site-header .inner { padding: .4rem 0; flex-direction: row; text-align: left; }
-  .site-header .logo { width: 80px; }
-  .site-header .event { font-size: 2rem; }
-  .board-scroller { border: 0; box-shadow: none; padding: 0; overflow: visible; }
-  .board, .board.zoom { --cell: minmax(0, 1fr); width: 100%; }
+  .site-header { border-bottom-width: 3px; break-after: avoid; }
+  .site-header .inner { padding: 0 0 2mm; flex-direction: row; text-align: left; gap: 4mm; max-width: none; }
+  .site-header .logo { width: auto; height: 14mm; max-height: 14mm; filter: none; }
+  .site-header .team { font-size: 10pt; }
+  .site-header .event { font-size: 20pt; margin: 0; }
+  .site-header .sub { font-size: 8pt; }
+  .contest .main { display: grid; grid-template-columns: 165mm 1fr; column-gap: 6mm; align-items: start; margin-top: 3mm; }
+  .contest-page .main > #sec-board { grid-column: 1; grid-row: 1 / span 5; }
+  .contest-page .main > #scorebug, .contest-page .main > #periods { grid-column: 2; }
+  .contest-page .main > .sec-standings { grid-column: 1 / -1; }
+  .board-scroller { border: 0; box-shadow: none; padding: 0; overflow: visible; container-type: normal; break-inside: avoid; }
+  .board, .board.zoom { --cell: minmax(0, 1fr); --label-w: 9mm; --digit-w: 8mm; width: 100%; min-width: 0; gap: 2px; }
+  .board .top-title, .board .left-title { font-size: 14pt; letter-spacing: .3em; }
+  .board .digit { font-size: 11pt; border-radius: 3px; }
+  .square { border-width: 3px; border-radius: 3px; }
+  .square .num { font-size: 9pt; }
+  .square .nm { white-space: normal; font-size: 7pt; line-height: 1.05; }
+  .square .st { font-size: 5pt; }
+  .square .corner-num { display: block !important; font-size: 5pt; }
+  .square.mine::after, .square.live { animation: none; }
   .square.mine::after { display: none; }
-  .square .nm { white-space: normal; }
+  .square.winner, .square.live { box-shadow: 0 0 0 2px #f59e0b; }
+  .scorebug { box-shadow: none; padding: 3mm; margin-bottom: 3mm; grid-template-columns: 1fr 1fr; row-gap: 2mm; }
+  .scorebug .mid { grid-column: 1 / -1; grid-row: 2; }
+  .scorebug .linescore { grid-row: 3; }
+  .scorebug .pts { font-size: 18pt; }
+  .scorebug .team img, .scorebug .team .tlogo { width: 9mm; height: 9mm; }
+  .periods { grid-template-columns: 1fr !important; gap: 2mm; }
+  .period { padding: 2mm 3mm; break-inside: avoid; }
+  .period .p-amt { font-size: 13pt; }
   .print-only { display: block !important; }
-  .scorebug { box-shadow: none; }
 }
 .print-only { display: none; }
 .print-mode .tabs, .print-mode .checkout-bar, .print-mode .board-tools { display: none; }

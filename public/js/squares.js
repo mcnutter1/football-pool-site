@@ -98,11 +98,11 @@ export class SquaresView {
           </div>
         </div>
       </div>
-      ${!b.accepting ? html`<p class="notice ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason}</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap the gray squares you want, then tap <b>Continue</b>. You can pick up to ${c.maxPerOrder} at a time.</p>`}
+      ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason}</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap the gray squares you want, then tap <b>Continue</b>. You can pick up to ${c.maxPerOrder} at a time.</p>`}
       <div class="board-scroller">
         <div class="board n${n} ${this.zoom ? 'zoom' : ''} ${this.dim ? 'dim-others' : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
       </div>
-      ${!d ? html`<p class="small muted" style="margin-top:.5rem">🎲 The numbers (0–9) for each row and column are drawn randomly after the board closes.</p>` : ''}`;
+      ${!d ? html`<p class="small muted no-print" style="margin-top:.5rem">🎲 The numbers (0–9) for each row and column are drawn randomly after the board closes.</p>` : ''}`;
   }
 
   squareHtml(b, sq, row, col, isLive) {
