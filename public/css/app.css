@@ -244,6 +244,8 @@ p { margin: 0 0 .8em; }
 .board .left-title { grid-column: 1; grid-row: 3 / -1; writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; font-family: var(--font-head); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: clamp(.8rem, 2.4vw, 1.15rem); color: var(--ink); display: flex; align-items: center; justify-content: center; }
 .board .corner { grid-column: 2; grid-row: 2; }
 .board .digit { display: grid; place-items: center; background: var(--dark); color: var(--dark-ink); font-family: var(--font-head); font-weight: 700; font-size: clamp(.85rem, 2.8vw, 1.3rem); border-radius: 6px; min-height: var(--digit-w); }
+.board .digit-wrap { display: flex; min-width: 0; }
+.board .digit-wrap > .digit { flex: 1; }
 .board .digit.hidden-digit { background: var(--charcoal); color: color-mix(in srgb, var(--dark-ink) 55%, transparent); }
 .board .digit.hl { background: var(--brand); color: var(--brand-ink); }
 .board .digit small { font-size: .7em; letter-spacing: .1em; }
