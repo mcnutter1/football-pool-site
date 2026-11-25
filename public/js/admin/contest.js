@@ -1,6 +1,6 @@
 // Admin: single pool management (board, entries, game & scoring, settings, payouts, demo, share, activity).
 import { $, api, html, money, on, sheet, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel, statusChip, liveFeed, safeUrl, esc } from '../core.js';
-import { T, ROOT, ctx, navigate, setView, view } from './shared.js';
+import { T, ROOT, ctx, navigate, setView, view, payoutPreview } from './shared.js';
 import { schedulePicker } from './wizard.js';
 
 let feed = null;
@@ -51,6 +51,7 @@ export async function contestPage(id) {
   function render() {
     const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, demo: demoTab, share: shareTab, activity: activityTab }[st.tab] || boardTab;
     setViewKeepScroll(html`${head()}<div id="tab-body">${body()}</div>`);
+    if (st.tab === 'settings') updatePayoutPreview();
     if (st.tab === 'activity' && !st.audit) api(`${API}/audit`).then((r) => { st.audit = r.log; if (st.tab === 'activity') render(); });
   }
   function setViewKeepScroll(h) { const y = window.scrollY; root.innerHTML = String(h); window.scrollTo(0, y); }
@@ -243,10 +244,11 @@ export async function contestPage(id) {
           <label class="field"><span>Side axis label</span><input name="left_label" value="${s.left_label}" maxlength="32"></label></div></div>
         <div class="card"><h3 class="card-title">Payouts</h3>
           <div class="grid-3"><label class="field"><span>Mode</span><select name="po_mode"><option value="percent" ${s.payouts.mode === 'percent' ? 'selected' : ''}>Percent of pool</option><option value="fixed" ${s.payouts.mode === 'fixed' ? 'selected' : ''}>Fixed dollar amounts</option></select></label>
-            <label class="field"><span>Prize pool %</span><input name="po_pool" type="number" min="0" max="100" value="${s.payouts.pool_percent}"></label>
-            <label class="field"><span>Based on</span><select name="po_basis"><option value="sold" ${s.payouts.basis === 'sold' ? 'selected' : ''}>Squares sold</option><option value="full" ${s.payouts.basis === 'full' ? 'selected' : ''}>Full board</option></select></label></div>
-          <div class="grid-2">${['q1', 'q2', 'q3', 'final'].map((key) => html`<label class="field"><span>${PERIOD_LABEL[key]} ${s.payouts.mode === 'fixed' ? '($)' : '(%)'}</span><input name="po_${key}" type="number" min="0" step="${s.payouts.mode === 'fixed' ? '0.01' : '1'}" value="${s.payouts.mode === 'fixed' ? (s.payouts.periods[key] / 100).toFixed(2) : s.payouts.periods[key]}"></label>`)}</div>
-          <label class="field"><span>Unsold winning square</span><select name="po_unsold"><option value="rollover" ${s.payouts.unsold === 'rollover' ? 'selected' : ''}>Roll prize to next quarter</option><option value="house" ${s.payouts.unsold === 'house' ? 'selected' : ''}>Prize goes to team</option></select></label></div>`
+            <label class="field"><span>Prize pool %</span><input name="po_pool" type="number" min="0" max="100" value="${s.payouts.pool_percent}" ${s.payouts.mode === 'fixed' ? 'disabled' : ''}></label>
+            <label class="field"><span>Based on</span><select name="po_basis" ${s.payouts.mode === 'fixed' ? 'disabled' : ''}><option value="sold" ${s.payouts.basis === 'sold' ? 'selected' : ''}>Squares sold</option><option value="full" ${s.payouts.basis === 'full' ? 'selected' : ''}>Full board</option></select></label></div>
+          <div class="grid-2">${['q1', 'q2', 'q3', 'final'].map((key) => html`<label class="field"><span>${PERIOD_LABEL[key]} <span data-unit>${s.payouts.mode === 'fixed' ? '($)' : '(%)'}</span></span><input name="po_${key}" type="number" min="0" step="${s.payouts.mode === 'fixed' ? '0.01' : '1'}" value="${s.payouts.mode === 'fixed' ? (s.payouts.periods[key] / 100).toFixed(2) : s.payouts.periods[key]}"></label>`)}</div>
+          <label class="field"><span>Unsold winning square</span><select name="po_unsold"><option value="rollover" ${s.payouts.unsold === 'rollover' ? 'selected' : ''}>Roll prize to next quarter</option><option value="house" ${s.payouts.unsold === 'house' ? 'selected' : ''}>Prize goes to team</option></select></label>
+          <div id="po-preview"></div></div>`
       : html`<div class="card"><h3 class="card-title">Scoring & payouts</h3>
           <div class="grid-3"><label class="field"><span>Scoring</span><select name="scoring"><option value="straight" ${s.scoring === 'straight' ? 'selected' : ''}>1 point per win</option><option value="confidence" ${s.scoring === 'confidence' ? 'selected' : ''}>Confidence points</option></select></label>
             <label class="field"><span>Prize pool %</span><input name="po_pool" type="number" min="0" max="100" value="${s.payouts.pool_percent}"></label>
@@ -300,6 +302,20 @@ export async function contestPage(id) {
   }
 
   // ---------------- Payouts ----------------
+  function updatePayoutPreview() {
+    const f = root.querySelector('#settings-form');
+    const box = root.querySelector('#po-preview');
+    if (!f || !box || !isSq()) return;
+    const mode = f.po_mode.value;
+    const num = (k) => Number(f.elements[`po_${k}`].value || 0);
+    const grid = Number(f.grid.value);
+    box.innerHTML = String(payoutPreview({
+      priceCents: Math.round(Number(f.price.value || 0) * 100), cells: grid * grid, sold: c().stats.sold,
+      mode, poolPct: Number(f.po_pool.value || 0), basis: f.po_basis.value,
+      periods: Object.fromEntries(['q1', 'q2', 'q3', 'final'].map((k) => [k, mode === 'fixed' ? Math.round(num(k) * 100) : num(k)])),
+    }));
+  }
+
   function payoutsTab() {
     const b = st.data.board;
     const results = new Map(st.data.results.map((r) => [r.period_key, r]));
@@ -548,6 +564,21 @@ export async function contestPage(id) {
       st.data.contest = r.contest;
       toast('Settings saved', 'ok'); await reload();
     } catch (err) { f.querySelector('[data-error]').textContent = err.message; toast(err.message, 'err'); }
+  });
+  on(root, 'input', '#settings-form', updatePayoutPreview);
+  on(root, 'change', '#settings-form [name=po_mode]', (_e, sel) => {
+    const fixed = sel.value === 'fixed';
+    const f = sel.form;
+    f.po_pool.disabled = fixed;
+    f.po_basis.disabled = fixed;
+    for (const k of ['q1', 'q2', 'q3', 'final']) {
+      const input = f.elements[`po_${k}`];
+      input.step = fixed ? '0.01' : '1';
+      input.value = '';
+      input.closest('label').querySelector('[data-unit]').textContent = fixed ? '($)' : '(%)';
+    }
+    f.po_final.focus();
+    updatePayoutPreview();
   });
   on(root, 'change', '[data-upload=qr]', async (_e, input) => {
     const fd = new FormData();

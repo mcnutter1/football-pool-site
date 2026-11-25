@@ -1,6 +1,6 @@
 // New-pool wizard + reusable schedule picker (NFL & college via the free live feed).
 import { $, api, html, money, on, toast, teamBadge, fmtDate, esc } from '../core.js';
-import { T, ROOT, ctx, navigate, setView, view } from './shared.js';
+import { T, ROOT, ctx, navigate, setView, view, payoutPreview } from './shared.js';
 
 const thanksgiving = (y) => { const d = new Date(Date.UTC(y, 10, 1)); const first = (4 - d.getUTCDay() + 7) % 7; return `${y}11${String(1 + first + 21).padStart(2, '0')}`; };
 
@@ -122,6 +122,18 @@ export function wizard() {
           <button type="submit" class="btn btn-primary btn-lg">${s.step === 4 ? (s.demo ? 'Create demo pool' : 'Create pool') : 'Next →'}</button></div>
       </form>`);
     if (s.step === 1) mountGame();
+    wizardPreview();
+  };
+
+  const wizardPreview = () => {
+    const f = $('#wz');
+    const box = f?.querySelector('#po-preview');
+    if (!box) return;
+    const cells = s.type === 'squares5' ? 25 : 100;
+    box.innerHTML = String(payoutPreview({
+      priceCents: Math.round(Number(f.price.value || 0) * 100), cells, sold: cells, mode: 'percent', poolPct: Number(f.pool_percent.value), basis: 'full',
+      periods: Object.fromEntries(['q1', 'q2', 'q3', 'final'].map((k) => [k, Number(f.elements[`p_${k}`].value || 0)])),
+    }));
   };
 
   const stepType = () => html`<h3 class="card-title">What kind of pool?</h3>
@@ -173,7 +185,8 @@ export function wizard() {
         <div class="field"><span class="label">Quarter payouts</span>
           <div class="radio-cards">${PRESETS.map((p, i) => html`<label class="radio-card"><input type="radio" name="preset" value="${i}" ${JSON.stringify(p.p) === JSON.stringify(d.periods) ? 'checked' : ''}>${p.name}<small>${p.desc}</small></label>`)}</div></div>
         <div class="grid-2">${['q1', 'q2', 'q3', 'final'].map((k) => html`<label class="field"><span>${{ q1: '1st quarter', q2: 'Halftime', q3: '3rd quarter', final: 'Final' }[k]} %</span><input name="p_${k}" type="number" min="0" max="100" value="${d.periods[k]}"></label>`)}</div>
-        <label class="field"><span>If a winning square is unsold…</span><select name="unsold"><option value="rollover" ${d.unsold === 'rollover' ? 'selected' : ''}>Roll the prize to the next quarter</option><option value="house" ${d.unsold === 'house' ? 'selected' : ''}>Prize goes to the team</option></select></label>`
+        <label class="field"><span>If a winning square is unsold…</span><select name="unsold"><option value="rollover" ${d.unsold === 'rollover' ? 'selected' : ''}>Roll the prize to the next quarter</option><option value="house" ${d.unsold === 'house' ? 'selected' : ''}>Prize goes to the team</option></select></label>
+        <div id="po-preview"></div>`
       : html`<div class="grid-3">${[0, 1, 2].map((i) => html`<label class="field"><span>${['1st', '2nd', '3rd'][i]} place %</span><input name="place${i}" type="number" min="0" max="100" value="${d.places[i] ?? 0}"></label>`)}</div>
         <label class="check"><input type="checkbox" name="tiebreaker" ${d.tiebreaker ? 'checked' : ''}> Tiebreaker: guess total points in the last game</label>`}`;
   };
@@ -288,7 +301,9 @@ export function wizard() {
       const p = PRESETS[Number(e.target.value)].p;
       for (const k of Object.keys(p)) $('#wz').elements[`p_${k}`].value = p[k];
     }
+    wizardPreview();
   };
+  root.oninput = wizardPreview;
   root.onsubmit = async (e) => {
     e.preventDefault();
     const f = $('#wz');
