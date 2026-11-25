@@ -17,7 +17,7 @@ function layout() {
   app.innerHTML = String(html`<div class="admin">
     <aside class="admin-side">
       <a class="brand" href="${ROOT}" data-link>${logo ? html`<img src="${logo}" alt="">` : ''}<span style="min-width:0"><b>${t.name}</b><small>Pool admin</small></span></a>
-      <div class="site-switch user-menu"><button class="site-switch-btn" data-action="sites" aria-haspopup="true" aria-expanded="false" title="Switch team site">⇄<span class="hide-mobile"> Switch team</span></button></div>
+      <div class="site-switch"><button class="site-switch-btn" data-action="sites" aria-haspopup="true" aria-expanded="false" title="Switch team site">⇄<span class="hide-mobile"> Switch team</span></button></div>
       <nav class="admin-nav" aria-label="Admin">
         ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
         <a href="${ROOT}/account" data-link data-nav="/account"><span class="ico">👤</span>Account</a>

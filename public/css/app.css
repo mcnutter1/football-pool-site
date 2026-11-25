@@ -442,6 +442,7 @@ p { margin: 0 0 .8em; }
 
 /* ---------- Admin ---------- */
 .admin-page { background: #f1f5f9; }
+.site-switch { position: relative; }
 .site-switch-btn { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .22); color: inherit; border-radius: 10px; min-height: 36px; padding: .3rem .7rem; font-weight: 700; font-size: .85rem; white-space: nowrap; }
 .site-switch-btn:hover { background: rgba(255, 255, 255, .18); }
 .site-menu { left: 0; right: auto; min-width: 260px; max-height: 70vh; overflow: auto; }
