@@ -120,7 +120,10 @@ function render() {
 }
 
 function infoOverlay(b) {
+  const prizes = b.contest.type === 'squares' && b.periods?.length
+    ? html`<div class="card io-prizes"><h3 class="card-title">🏆 Prizes &amp; winners</h3>${state.view.periodsHtml(b)}</div>` : '';
   return html`<div class="info-overlay">
+    ${prizes}
     <div class="io-pay">${payPanel(b.contest)}</div>
     <div class="io-info">${infoSection(b)}</div>
   </div>`;

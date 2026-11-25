@@ -186,19 +186,33 @@ p { margin: 0 0 .8em; }
 .quick-btn:hover { filter: brightness(1.08); }
 .quick-btn .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: .75rem; font-family: var(--font-body); }
 .quick-btn .count.hidden { display: none; }
-@media (min-width: 900px) {
-  .top-row { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: stretch; }
-  .top-row #scorebug > * { height: 100%; }
-  .top-row:has(> #scorebug:empty) { grid-template-columns: 1fr; }
+@media (min-width: 760px) {
+  .stat-bar { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); align-items: stretch; }
+  .quick-btn { min-height: 100%; }
 }
-/* Wide screens: board on the left sized to the viewport, payouts strip down the right side. */
+/* Prizes live in the Payments & Payouts overlay; the page keeps them for print only. */
+@media screen { .contest.t-squares #periods { display: none; } }
 @media (min-width: 1200px) {
-  .contest.t-squares .main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px); column-gap: 1.25rem; align-items: start; }
-  .contest.t-squares .main > * { grid-column: 1 / -1; }
-  .contest.t-squares .main > #sec-board { grid-column: 1; grid-row: 2; }
-  .contest.t-squares .main > #periods { grid-column: 2; grid-row: 2; position: sticky; top: .75rem; max-height: calc(100vh - 1.5rem); overflow: auto; }
-  .contest.t-squares #periods .periods { grid-template-columns: 1fr 1fr; }
-  .contest.t-squares .board:not(.zoom) { max-width: max(640px, calc(100vh - 3rem)); margin-inline: auto; }
+  .contest.t-squares .board:not(.zoom) { max-width: max(640px, calc(100vh - 2rem)); margin-inline: auto; }
+}
+/* Game picker for multi-game boards */
+.game-picker { display: flex; align-items: center; gap: .6rem; margin: 0 0 .6rem; font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.game-picker > span:first-child { white-space: nowrap; }
+.gp-select { position: relative; flex: 1; max-width: 340px; min-width: 0; }
+.gp-select::after { content: ''; position: absolute; right: .9rem; top: 50%; width: .5rem; height: .5rem; border-right: 2.5px solid var(--brand-ink); border-bottom: 2.5px solid var(--brand-ink); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.gp-select select { appearance: none; -webkit-appearance: none; width: 100%; min-height: 44px; padding: .5rem 2.4rem .5rem .9rem; border-radius: 12px; border: 2px solid var(--brand); background: var(--brand); color: var(--brand-ink); font-family: var(--font-head); font-weight: 700; font-size: 1rem; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; box-shadow: var(--shadow-sm); }
+.gp-select select:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 45%, white); outline-offset: 2px; }
+.gp-select select option { background: #fff; color: #111; font-family: var(--font-body); text-transform: none; }
+.info-overlay .io-prizes { grid-column: 1 / -1; }
+.info-overlay .io-prizes .periods { margin-bottom: .5rem !important; }
+@media (max-width: 560px) {
+  .info-overlay .periods { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+  .info-overlay .period { padding: .35rem .4rem; border-radius: 9px; }
+  .info-overlay .period .pl-full { display: none; }
+  .info-overlay .period .pl-short { display: inline; }
+  .info-overlay .period .p-label { font-size: .58rem; letter-spacing: .03em; }
+  .info-overlay .period .p-amt { font-size: .95rem; }
+  .info-overlay .period .p-who, .info-overlay .period .p-score, .info-overlay .period .p-verify { font-size: .62rem; }
 }
 .tabs { display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; border-bottom: 2px solid var(--line); margin-bottom: 1rem; position: sticky; top: 0; background: var(--bg); z-index: 20; padding-top: .25rem; }
 .tabs::-webkit-scrollbar { display: none; }
@@ -231,20 +245,15 @@ p { margin: 0 0 .8em; }
   .contest .period .p-amt { font-size: .95rem; }
   .contest .period .p-who, .contest .period .p-score, .contest .period .p-verify { font-size: .62rem; }
   .contest .game-strip .gs-head { font-size: .78rem; margin-bottom: .2rem; }
-  /* One game's payouts at a time on phones; the "Numbers for" chips switch games. */
-  .contest .game-strip:not(.gs-active) { display: none; }
   .contest .stat span { font-size: .6rem; }
   .contest .period .pl-full { display: none; }
   .contest .period .pl-short { display: inline; }
-  .contest .num-switch .ns-teams { display: none; }
   .contest-page .site-header .sub { display: none; }
   .contest-page .site-header .inner { padding: .45rem .75rem .55rem; }
   .contest-page .site-header .event { font-size: 1.4rem; }
   .contest .board-tools { margin-bottom: .3rem; gap: .3rem; }
   .contest .legend { font-size: .7rem; gap: .25rem .6rem; margin: 0; }
   .contest .legend i { width: 14px; height: 14px; border-width: 2px; }
-  .contest .num-switch { gap: .25rem; margin-bottom: .4rem; }
-  .contest .num-switch button { min-height: 32px; padding: .2rem .55rem; font-size: .72rem; }
   .contest #sec-board > .notice, .contest #sec-board > p.small { font-size: .74rem; padding: .4rem .6rem; margin-bottom: .4rem !important; }
   /* Board goes edge-to-edge on phones to give the squares every pixel. */
   .board-scroller { padding: 3px; margin-inline: -.5rem; border-radius: 0; border-left: 0; border-right: 0; }
@@ -284,6 +293,7 @@ p { margin: 0 0 .8em; }
 .ms-score i { font-style: normal; opacity: .5; margin: 0 .25rem; }
 .ms-state { text-align: right; font-size: .75rem; opacity: .85; }
 .ms-foot { font-size: .72rem; opacity: .65; padding-top: .35rem; }
+@media (min-width: 760px) { .ms-row { max-width: 760px; margin-inline: auto; } .ms-foot { text-align: center; } }
 .game-strips { display: grid; gap: .25rem; margin: .75rem 0 1rem; }
 .gs-head { font-size: .82rem; margin: .25rem 0 .35rem; display: flex; gap: .4rem; align-items: baseline; }
 @media (max-width: 480px) {
@@ -814,9 +824,6 @@ p { margin: 0 0 .8em; }
 .p-verify.v-verified, .p-verify.v-manual { color: var(--ok, #15803d); }
 .p-verify.v-pending { color: var(--muted, #6b7280); }
 .p-verify.v-mismatch { color: #b45309; }
-.num-switch { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: 0 0 .6rem; }
-.num-switch button { border: 1.5px solid var(--line, #d1d5db); background: var(--card, #fff); color: inherit; border-radius: 999px; padding: .35rem .7rem; font: inherit; font-size: .82rem; font-weight: 600; min-height: 36px; cursor: pointer; }
-.num-switch button.on { background: var(--brand, #b91c1c); border-color: var(--brand, #b91c1c); color: var(--brand-ink, #fff); }
 .audit-table td, .audit-table th { white-space: nowrap; }
 .audit-table .v-mismatch { color: #b45309; font-weight: 700; }
 .audit-table .v-pending { color: var(--muted, #6b7280); }

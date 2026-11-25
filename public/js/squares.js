@@ -159,9 +159,8 @@ export class SquaresView {
       }
     }
     return html`
-      ${b.digitsByGame ? html`<div class="num-switch no-print" role="group" aria-label="Show numbers for">
-        <span class="small muted">Game:</span>${b.games.map((g, k) => html`<button type="button" class="${k === gi ? 'on' : ''}" data-numgame="${k}" aria-pressed="${k === gi}">G${k + 1}<span class="ns-teams"> ${g.away.abbr} @ ${g.home.abbr}</span>${g.state === 'in' || g.state === 'half' ? ' \u25cf' : ''}</button>`)}</div>
-` : ''}
+      ${b.digitsByGame ? html`<label class="game-picker no-print"><span>Numbers for</span>
+        <span class="gp-select"><select data-numgame-select aria-label="Show the numbers for game">${b.games.map((g, k) => html`<option value="${k}" ${k === gi ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' · LIVE' : g.state === 'post' ? ' · Final' : ''}</option>`)}</select></span></label>` : ''}
       <div class="board-tools">
         <div class="legend" aria-label="Legend">
           <span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>
@@ -325,7 +324,7 @@ export class SquaresView {
       this.toggleSelect(i);
     });
     on(app, 'click', '[data-detail]', (_e, el) => this.detail(Number(el.dataset.detail)));
-    on(app, 'click', '[data-numgame]', (_e, el) => { this.numGame = Number(el.dataset.numgame); this.update(this.ctx.board); });
+    on(app, 'change', '[data-numgame-select]', (_e, el) => { this.numGame = Number(el.value); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=clear-sel]', () => { this.selected.clear(); this.saveSel(); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=fit]', () => { this.zoom = false; store.set('tph_zoom', false); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=zoom]', () => { this.zoom = true; store.set('tph_zoom', true); this.update(this.ctx.board); });

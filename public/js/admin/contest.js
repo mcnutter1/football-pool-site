@@ -104,7 +104,7 @@ export async function contestPage(id) {
       const gs = st.data.board.games || [];
       return html`<div class="card" style="margin-bottom:1rem"><h3 class="card-title">🎲 Numbers drawn — new numbers for each game</h3>
         <p class="small muted">Published ${fmtDate(d.published_at)} — locked. Squares stay put; only the axis numbers change per game.</p>
-        <div class="num-switch">${gs.map((g, k) => html`<button type="button" class="${k === numGameIdx() ? 'on' : ''}" data-admin-numgame="${k}">G${k + 1} ${g.away.abbr} @ ${g.home.abbr}</button>`)}</div>
+        <label class="game-picker"><span>Board shows</span><span class="gp-select"><select data-admin-numgame>${gs.map((g, k) => html`<option value="${k}" ${k === numGameIdx() ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}</option>`)}</select></span></label>
         ${st.data.board.digitsByGame.map((x, k) => html`<div class="small" style="margin-top:.3rem"><b>G${k + 1}</b> ${c().settings.top_label}: <span class="mono">${x.top.map((t) => t.join('·')).join(' ')}</span> · ${c().settings.left_label}: <span class="mono">${x.left.map((t) => t.join('·')).join(' ')}</span></div>`)}</div>`;
     }
     if (d?.published_at) {
@@ -609,7 +609,7 @@ export async function contestPage(id) {
     });
   }
 
-  on(root, 'click', '[data-admin-numgame]', (_e, b) => { st.numGame = Number(b.dataset.adminNumgame); render(); });
+  on(root, 'change', '[data-admin-numgame]', (_e, el) => { st.numGame = Number(el.value); render(); });
   on(root, 'click', '[data-action="reverify"]', async (_e, b) => {
     b.disabled = true; b.textContent = 'Checking…';
     try { const r = await api(`${API}/verify`, { method: 'POST' }); toast(r.verified || r.mismatched || r.waiting ? `${r.verified} verified · ${r.waiting} still checking · ${r.mismatched} need review` : 'Nothing waiting for verification', r.mismatched ? 'err' : 'ok'); } catch (err) { toast(err.message, 'err'); }
