@@ -1,12 +1,18 @@
 import { SQUARE_PERIODS, contestGames } from './contests.js';
-import { nowIso } from './util.js';
+import { nowIso, privacyName } from './util.js';
 
 export const cellCount = (s) => s.grid * s.grid;
 
 export function activeReservations(db, contestId) {
-  return db.all(`SELECT r.id, r.square_idx, r.payment_status, r.order_id, o.display_name, o.reference, o.email
+  return db.all(`SELECT r.id, r.square_idx, r.payment_status, r.order_id, o.display_name, o.reference, o.email, o.player_name, o.player_number, o.player_id
     FROM reservations r JOIN orders o ON o.id = r.order_id
     WHERE r.contest_id = ? AND r.released_at IS NULL`, contestId);
+}
+
+/** Public player label: "#12 Jake S." — never a full surname. */
+function playerTag(r) {
+  const name = privacyName(r.player_name);
+  return `${r.player_number ? `#${r.player_number} ` : ''}${name === 'Reserved' ? '' : name}`.trim();
 }
 
 export function deviceOrderIds(db, contestId, deviceId) {
@@ -201,12 +207,19 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
   const squares = Array.from({ length: total }, (_, i) => ({ i, s: 'a' }));
   let unpaid = 0;
   let paid = 0;
+  const showPaid = Boolean(s.show_paid) || admin;
   for (const r of reservations) {
     if (r.square_idx >= total) continue;
     const sq = squares[r.square_idx];
-    sq.s = r.payment_status === 'paid' ? 'p' : 'u';
+    const own = mine.has(r.order_id);
+    // Payment status stays private unless the organizer opts in; buyers always see their own.
+    sq.s = showPaid || own ? (r.payment_status === 'paid' ? 'p' : 'u') : 't';
     if (s.show_names || admin) sq.n = r.display_name;
-    if (mine.has(r.order_id)) sq.m = 1;
+    if ((s.show_player || admin) && r.player_name) {
+      sq.p = playerTag(r);
+      if (r.player_number) sq.pn = `#${r.player_number}`;
+    }
+    if (own) sq.m = 1;
     if (admin) { sq.r = r.id; sq.o = r.order_id; }
     r.payment_status === 'paid' ? paid++ : unpaid++;
   }
@@ -217,7 +230,7 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
   const shared = digitsFor(d, game?.id);
   return {
     squares,
-    counts: { total, available: total - unpaid - paid, unpaid, paid },
+    counts: showPaid ? { total, available: total - unpaid - paid, taken: unpaid + paid, unpaid, paid } : { total, available: total - unpaid - paid, taken: unpaid + paid },
     digits: d.published_at && shared ? { top: axisCells(shared.top, s.grid), left: axisCells(shared.left, s.grid), publishedAt: d.published_at } : null,
     digitsMode: s.digits_mode || 'same',
     digitsByGame: d.published_at && d.games ? games.map((g) => {
@@ -227,7 +240,7 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
     game,
     games: games.map(({ sim, ...g }) => g),
     pot: computed.pot,
-    periods: computed.periods.map(({ winner, ...p }) => ({ ...p, verify: p.complete ? verify.get(p.key) || 'pending' : null, winner: winner ? { name: winner.name, paid: winner.paid, mine: mine.has(winner.orderId) } : null })),
+    periods: computed.periods.map(({ winner, ...p }) => ({ ...p, verify: p.complete ? verify.get(p.key) || 'pending' : null, winner: winner ? { name: winner.name, ...(showPaid ? { paid: winner.paid } : {}), mine: mine.has(winner.orderId) } : null })),
     live: computed.live,
     lives: computed.lives,
     mineCount: squares.filter((q) => q.m).length,

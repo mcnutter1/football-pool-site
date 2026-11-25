@@ -142,7 +142,7 @@ export async function contestPage(id) {
         const sel = st.adminSel.has(sq.i);
         const cls = sel ? 'selected' : { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid' }[sq.s];
         cells.push(html`<button type="button" class="square ${cls} ${sq.w ? 'winner' : ''}" style="grid-row:${r + 3};grid-column:${j + 3}" data-sq="${sq.i}">
-          ${sq.s === 'a' ? html`<span class="num">${sq.i + 1}</span>` : html`<span class="corner-num">${sq.i + 1}</span><span style="min-width:0;max-width:100%"><span class="nm">${sq.n}</span><span class="st">${sq.s === 'p' ? 'Paid' : 'Unpaid'}</span></span>`}
+          ${sq.s === 'a' ? html`<span class="num">${sq.i + 1}</span>` : html`<span class="corner-num">${sq.i + 1}</span><span class="sq-body"><span class="nm">${sq.n}</span>${c().settings.show_player && sq.p ? html`<span class="pl">${sq.p}</span>` : ''}<span class="st">${sq.s === 'p' ? 'Paid' : 'Unpaid'}</span></span>`}
           ${sq.w ? html`<span class="wtag">${sq.w.join(' · ')}</span>` : ''}</button>`);
       }
     }
@@ -277,7 +277,9 @@ export async function contestPage(id) {
         <div class="grid-3"><label class="field"><span>Price</span><div class="input-prefix"><b>$</b><input name="price" type="number" step="0.01" min="0" value="${(s.price_cents / 100).toFixed(2)}"></div></label>
           <label class="field"><span>Entry deadline (optional)</span><input name="deadline" type="datetime-local" value="${dl}"></label>
           <label class="field"><span>Notify me of new entries</span><input name="notify_admin_email" type="email" value="${s.notify_admin_email}" placeholder="you@email.com"></label></div>
-        <label class="check"><input type="checkbox" name="show_names" ${s.show_names ? 'checked' : ''}> Show first name + last initial on the public board (otherwise "Reserved")</label>
+        <label class="check"><input type="checkbox" name="show_names" ${s.show_names ? 'checked' : ''}> Show first name + last initial on the public board (otherwise "Taken")</label>
+        ${isSq() ? html`<label class="check"><input type="checkbox" name="show_player" ${s.show_player ? 'checked' : ''}> Show the supporting player on each square (e.g. "#12 Jake S.")</label>
+        <label class="check"><input type="checkbox" name="show_paid" ${s.show_paid ? 'checked' : ''}> Show paid / unpaid status on the public board <span class="muted small">(off: everyone sees "Taken"; buyers still see their own status)</span></label>` : ''}
       </div>
       ${isSq() ? html`<div class="card"><h3 class="card-title">Board</h3>
         <div class="grid-3"><label class="field"><span>Grid</span><select name="grid"><option value="10" ${s.grid === 10 ? 'selected' : ''}>10×10 (100)</option><option value="5" ${s.grid === 5 ? 'selected' : ''}>5×5 (25)</option></select></label>
@@ -330,7 +332,7 @@ export async function contestPage(id) {
     const local = (v) => (v ? new Date(v).toISOString() : null);
     const s = {
       subtitle: e.subtitle.value, description: e.description.value, rules: e.rules.value, price_cents: Math.round(Number(e.price.value || 0) * 100),
-      deadline: local(e.deadline.value), show_names: e.show_names.checked, notify_admin_email: e.notify_admin_email.value,
+      deadline: local(e.deadline.value), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: e.notify_admin_email.value,
       payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
       collect: { phone: e.c_phone.checked, player: e.c_player.checked, player_label: e.player_label.value, email: e.c_email.value },
       privacy_notice: e.privacy_notice.value,

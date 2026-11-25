@@ -49,7 +49,7 @@ export function participantFields(c, { extra = '', roster = [] } = {}) {
         </label>`)}
       </div>
     </div>
-    ${c.showNames ? html`<p class="notice small">Your spot will appear on the public board as <b data-preview-name>${previewName(saved.fullName)}</b>. Phone and player name stay private.</p>` : ''}
+    ${c.showNames ? html`<p class="notice small">Your spot will appear on the public board as <b data-preview-name>${previewName(saved.fullName)}</b>. ${c.showPlayer ? "Your player's number and first name show on your square; your phone stays private." : 'Phone and player name stay private.'}</p>` : ''}
     <details class="small muted" style="margin:.5rem 0 1rem"><summary style="cursor:pointer;font-weight:700">Privacy notice</summary><p class="pre" style="margin-top:.5rem">${c.privacyNotice}</p></details>
     <label class="check"><input type="checkbox" name="confirm" required>
       <span>I understand this reserves my spot and the organizer will mark it <b>paid</b> once they receive my payment.</span></label>`;

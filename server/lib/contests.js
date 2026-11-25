@@ -19,6 +19,8 @@ const common = () => ({
   price_cents: 0,
   deadline: null,
   show_names: true,
+  show_paid: false,
+  show_player: false,
   payment: { methods: ['venmo', 'cash'], venmo_handle: '', venmo_qr: null, cash_instructions: '', other_label: '', other_instructions: '' },
   collect: { phone: true, player: true, player_label: "Player's last name", email: 'optional' },
   privacy_notice: DEFAULT_PRIVACY,
@@ -69,6 +71,8 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
   out.price_cents = v.cents(s.price_cents, 'Price');
   out.deadline = v.date(s.deadline, 'Deadline');
   out.show_names = Boolean(s.show_names);
+  out.show_paid = Boolean(s.show_paid);
+  out.show_player = Boolean(s.show_player);
   out.privacy_notice = v.text(s.privacy_notice, 'Privacy notice', 1500) || DEFAULT_PRIVACY;
   out.notify_admin_email = s.notify_admin_email ? v.email(s.notify_admin_email, 'Notification email', false) : '';
 

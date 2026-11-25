@@ -289,8 +289,16 @@ p { margin: 0 0 .8em; }
 .square.locked { cursor: default; }
 .square.mine::after { content: '★'; position: absolute; top: -1px; right: 1px; font-size: clamp(.55rem, 1.6vw, .8rem); color: #facc15; text-shadow: 0 0 3px rgba(0, 0, 0, .9); }
 .board.dim-mine .square:not(.mine):not(.selected), .board.dim-watch .square:not(.watched) { opacity: .28; }
-.square.watched { outline: 2px solid #38bdf8; outline-offset: -7px; }
-.legend .l-w { background: #111; border-color: #9ca3af; outline: 2px solid #38bdf8; outline-offset: -5px; }
+.square.reserved-taken { background: var(--sq-p-bg); border-color: var(--sq-t-bd, #6B7280); color: #fff; }
+.legend .l-t { background: var(--sq-p-bg); border-color: var(--sq-t-bd, #6B7280); }
+.legend .l-win { background: #111; border-color: #f59e0b; box-shadow: 0 0 0 2px #f59e0b; }
+.sq-body { min-width: 0; max-width: 100%; }
+.square .pl { display: block; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: clamp(.45rem, 1.5cqw, .66rem); font-weight: 700; color: var(--accent, #FACC15); }
+.square .pln { display: none; font-size: clamp(.42rem, 2.1cqw, .62rem); font-weight: 800; color: var(--accent, #FACC15); line-height: 1; }
+/* Watched: cyan tint + ring + eye badge, so it stands out on screen and on paper. */
+.square.watched { background: #0369A1; border-color: #38BDF8; color: #fff; outline: 2px solid #E0F2FE; outline-offset: -6px; }
+.square.watched::before { content: '👁'; position: absolute; top: 0; right: 1px; font-size: clamp(.5rem, 1.6vw, .75rem); line-height: 1; filter: drop-shadow(0 0 2px #000); }
+.legend .l-w { background: #0369A1; border-color: #38BDF8; }
 .square.winner { box-shadow: 0 0 0 3px #fff, 0 0 0 6px #f59e0b, 0 0 18px 4px rgba(245, 158, 11, .7); z-index: 2; }
 .square .wtag { position: absolute; bottom: 0; left: 0; right: 0; background: #f59e0b; color: #111; font-size: clamp(.4rem, 1vw, .58rem); font-weight: 800; letter-spacing: .03em; text-transform: uppercase; line-height: 1.4; }
 .square.live { animation: live-ring 1.2s ease-in-out infinite; z-index: 3; }
@@ -302,15 +310,18 @@ p { margin: 0 0 .8em; }
   .board:not(.zoom):not(.n5) .square .corner-num, .board:not(.zoom):not(.n5) .square.locked .st,
   .board:not(.zoom):not(.n5) .square .nm { display: none; }
   .board:not(.zoom):not(.n5) .square .ini { display: block; }
+  .board:not(.zoom):not(.n5) .square .pl { display: none; }
+  .board:not(.zoom):not(.n5) .square .pln { display: block; }
   .board:not(.zoom):not(.n5) .square.selected .st { display: none; }
   .board .digit { font-size: clamp(.9rem, 4cqw, 1.2rem); }
   .square .wtag { font-size: clamp(.45rem, 2.2cqw, .6rem); }
-  .square.watched { outline-offset: -6px; }
+  .square.watched { outline-width: 1px; outline-offset: -4px; }
+  .board:not(.zoom) .square.watched::before { display: none; }
 }
 /* Narrowest phones: slimmer (still uniform) borders so initials and numbers stay legible. */
 @container (max-width: 400px) {
   .board:not(.zoom) .square { border-width: 3px; border-radius: 4px; }
-  .board:not(.zoom) .square.watched { outline-offset: -5px; }
+  .board:not(.zoom) .square.watched { outline-offset: -4px; }
 }
 .sq-detail-head { display: flex; gap: 1rem; align-items: center; margin-bottom: .75rem; }
 .sq-detail-chip { width: 64px; height: 64px; flex: none; font-size: 1.3rem; cursor: default; }
@@ -688,9 +699,33 @@ p { margin: 0 0 .8em; }
   .square .num { font-size: 9pt; }
   .square .nm { white-space: normal; font-size: 7pt; line-height: 1.05; }
   .square .st { font-size: 5pt; }
+  .square .ini, .square .pln { display: none !important; }
+  .square .nm { display: block !important; }
+  .square .pl { display: block !important; font-size: 5.5pt; white-space: normal; line-height: 1.05; color: #b45309; }
+  .square.reserved-unpaid .pl, .square.reserved-paid .pl, .square.reserved-taken .pl { color: #fde68a; }
+  .square.watched { outline: 1.5px dashed #fff; outline-offset: -4px; }
+  .square.watched::before { font-size: 6pt; filter: none; }
+  .print-legend { display: flex !important; flex-wrap: wrap; gap: 1mm 4mm; margin: 0 0 2mm; font-weight: 600; }
+  .print-legend span { display: inline-flex; align-items: center; gap: 1.5mm; }
+  .print-legend i { width: 3.5mm; height: 3.5mm; border-radius: 1mm; border: 2px solid; display: inline-block; position: relative; }
+  .print-legend .l-a { background: var(--sq-a-bg); border-color: var(--sq-a-bd); }
+  .print-legend .l-u { background: var(--sq-u-bg); border-color: var(--sq-u-bd); }
+  .print-legend .l-p { background: var(--sq-p-bg); border-color: var(--sq-p-bd); }
+  .print-legend .l-t { background: var(--sq-p-bg); border-color: var(--sq-t-bd, #6B7280); }
+  .print-legend .l-m { background: #111; border-color: #9ca3af; }
+  .print-legend .l-w { background: #0369A1; border-color: #38BDF8; }
+  .print-legend .l-win { background: #111; border-color: #f59e0b; }
+  .print-only-inline { display: inline !important; }
+  .print-nums { margin: 0 0 2mm; line-height: 1.35; }
+  .game-strips .gs-head { font-size: 8pt; margin: 0 0 1mm; }
+  .game-strips .periods { grid-template-columns: repeat(4, 1fr) !important; gap: 1mm; margin-bottom: 2mm !important; }
+  .game-strips .period { padding: 1mm 1.5mm; border-radius: 2mm; }
+  .game-strips .period .p-label { font-size: 5.5pt; letter-spacing: .02em; }
+  .game-strips .period .p-amt { font-size: 9pt; }
+  .game-strips .period .p-who, .game-strips .period .p-score, .game-strips .period .p-verify { font-size: 6pt; }
   .square .corner-num { display: block !important; font-size: 5pt; }
   .square.mine::after, .square.live { animation: none; }
-  .square.mine::after { display: none; }
+  .square.mine::after { font-size: 8pt; }
   .square.winner, .square.live { box-shadow: 0 0 0 2px #f59e0b; }
   .scorebug { box-shadow: none; padding: 3mm; margin-bottom: 3mm; grid-template-columns: 1fr 1fr; row-gap: 2mm; }
   .scorebug .mid { grid-column: 1 / -1; grid-row: 2; }
@@ -702,7 +737,7 @@ p { margin: 0 0 .8em; }
   .period .p-amt { font-size: 13pt; }
   .print-only { display: block !important; }
 }
-.print-only { display: none; }
+.print-only, .print-only-inline { display: none; }
 .print-mode .tabs, .print-mode .checkout-bar, .print-mode .board-tools { display: none; }
 
 /* Score verification + per-game numbers */

@@ -42,6 +42,8 @@ export function publicContest(contest, tenant) {
     priceCents: s.price_cents,
     deadline: s.deadline,
     showNames: s.show_names,
+    showPaid: s.show_paid,
+    showPlayer: s.show_player,
     collect: s.collect,
     privacyNotice: s.privacy_notice,
     payment: {

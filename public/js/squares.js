@@ -9,7 +9,7 @@ const VERIFY_TIP = {
   pending: 'Double-checking this score against a second data source',
   mismatch: 'Data sources disagree — the organizer is reviewing before this is final',
 };
-const STATE_CLASS = { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid' };
+const STATE_CLASS = { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid', t: 'reserved-taken' };
 
 const initials = (name) => {
   const p = String(name || '').replace(/\./g, '').trim().split(/\s+/).filter(Boolean);
@@ -70,14 +70,32 @@ export class SquaresView {
     const c = b.counts;
     return html`<div class="stats" aria-live="polite">
       <div class="stat"><b>${c.available}</b><span>Available</span></div>
-      <div class="stat"><b>${c.unpaid}</b><span>Reserved</span></div>
-      <div class="stat"><b>${c.paid}</b><span>Paid</span></div>
+      ${c.paid == null ? html`<div class="stat"><b>${c.taken}</b><span>Taken</span></div>` : html`<div class="stat"><b>${c.unpaid}</b><span>Reserved</span></div>
+      <div class="stat"><b>${c.paid}</b><span>Paid</span></div>`}
       <div class="stat price"><b>${money(b.contest.priceCents)}</b><span>Per square</span></div>
     </div>`;
   }
 
+  /** Print-only key in the side column: legend and (multi-game) every game's numbers. */
+  printKey(b) {
+    const c = b.contest;
+    const gi = this.numbersGameIndex(b);
+    const gameForNums = b.games?.[gi];
+    return html`<div class="print-only print-key">
+      <div class="print-legend small">
+        <span><i class="l-a"></i>Open</span>
+        ${c.showPaid ? html`<span><i class="l-u"></i>Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
+        ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
+        ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
+        ${b.squares.some((q) => q.w) ? html`<span><i class="l-win"></i>Winner</span>` : ''}
+      </div>
+      ${b.digitsByGame ? html`<div class="small print-nums"><b>Board shows Game ${gi + 1} numbers (${gameForNums?.away?.abbr} @ ${gameForNums?.home?.abbr}).</b> Same squares, new numbers each game:
+          ${b.digitsByGame.map((x, k) => html`<div><b>G${k + 1} ${b.games[k]?.away?.abbr} @ ${b.games[k]?.home?.abbr}</b> \u2014 ${c.topLabel}: <span class="mono">${x.top.map((t) => t.join('/')).join(' ')}</span> \u00b7 ${c.leftLabel}: <span class="mono">${x.left.map((t) => t.join('/')).join(' ')}</span></div>`)}</div>` : ''}
+    </div>`;
+  }
+
   periodsHtml(b) {
-    if (!b.periods?.length) return '';
+    if (!b.periods?.length) return this.printKey(b);
     const games = b.games?.length ? b.games : [b.game];
     const multi = games.length > 1;
     const strip = (gi) => {
@@ -92,7 +110,7 @@ export class SquaresView {
         else if (p.complete && p.rolled) { who = html`<span class="muted">Unsold · rolls over</span>`; cls = 'rolled'; }
         else if (p.complete && p.house) { who = html`<span class="muted">Unsold · to team</span>`; cls = 'rolled'; }
         else if (p.complete && p.pending) { who = html`<span class="muted">Awaiting numbers</span>`; }
-        else if (i === liveIdx && live) { who = html`<span>Leading: <b>${live.name || (live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
+        else if (i === liveIdx && live) { who = html`<span class="no-print">Leading: <b>${live.name || (live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
         return html`<div class="period ${cls}">
           <div class="p-label">${p.periodLabel || p.label}</div>
           <div class="p-amt">${money(p.amount)}</div>
@@ -102,8 +120,8 @@ export class SquaresView {
         </div>`;
       })}</div>`;
     };
-    if (!multi) return strip(0);
-    return html`<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
+    if (!multi) return html`${this.printKey(b)}${strip(0)}`;
+    return html`${this.printKey(b)}<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
   }
 
   /** Which game's numbers the board is showing (per-game numbers mode). */
@@ -143,9 +161,10 @@ export class SquaresView {
       <div class="board-tools">
         <div class="legend" aria-label="Legend">
           <span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>
-          <span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>
+          ${c.showPaid ? html`<span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
           ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
           ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
+          ${b.squares.some((q) => q.w) ? html`<span><i class="l-win"></i>Winner</span>` : ''}
         </div>
         <div class="row" style="gap:.4rem">
           ${b.mineCount ? html`<button class="btn btn-xs ${this.dim === 'mine' ? 'btn-dark' : ''}" data-action="dim" data-mode="mine" aria-pressed="${this.dim === 'mine'}">★ Mine (${b.mineCount})</button>` : ''}
@@ -157,10 +176,10 @@ export class SquaresView {
       </div>
       ${b.digitsByGame ? html`<div class="num-switch no-print" role="group" aria-label="Show numbers for">
         <span class="small muted">Numbers for:</span>${b.games.map((g, k) => html`<button type="button" class="${k === gi ? 'on' : ''}" data-numgame="${k}" aria-pressed="${k === gi}">G${k + 1} ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' \u25cf' : ''}</button>`)}</div>
-        <p class="print-only small"><b>Numbers shown: Game ${gi + 1} \u2014 ${gameForNums?.away?.abbr} @ ${gameForNums?.home?.abbr}</b> (each game has its own numbers)</p>` : ''}
+` : ''}
       ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason} Tap any square for details.</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>`}
       <div class="board-scroller">
-        <div class="board n${n} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
+        <div class="board n${n} ${c.showPlayer ? 'has-player' : ''} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
       </div>
       ${!d ? html`<p class="small muted no-print" style="margin-top:.5rem">🎲 The numbers (0–9) for each row and column are drawn randomly after the board closes.</p>` : ''}`;
   }
@@ -177,11 +196,12 @@ export class SquaresView {
       inner = selected ? html`<span><span class="num">${num}</span><span class="st">Selected</span></span>` : html`<span class="num">${num}</span>`;
       label = `Square ${num}, ${selected ? 'selected' : 'available'}`;
     } else {
-      const status = sq.s === 'p' ? 'Paid' : 'Unpaid';
-      inner = html`<span class="corner-num">${num}</span><span style="min-width:0;max-width:100%"><span class="nm">${sq.n || 'Reserved'}</span><span class="ini" aria-hidden="true">${sq.n ? initials(sq.n) : '•'}</span><span class="st">${status}</span></span>`;
-      label = `Square ${num}, reserved${sq.n ? ` by ${sq.n}` : ''}, ${status.toLowerCase()}${sq.m ? ', yours' : ''}${this.watch.has(i) ? ', watching' : ''}`;
+      const status = sq.s === 'p' ? 'Paid' : sq.s === 'u' ? 'Unpaid' : '';
+      const showPl = b.contest.showPlayer && sq.p;
+      inner = html`<span class="corner-num">${num}</span><span class="sq-body"><span class="nm">${sq.n || 'Taken'}</span><span class="ini" aria-hidden="true">${sq.n ? initials(sq.n) : '•'}</span>${showPl ? html`<span class="pl">${sq.p}</span>${sq.pn ? html`<span class="pln" aria-hidden="true">${sq.pn}</span>` : ''}` : ''}${status ? html`<span class="st">${status}</span>` : ''}</span>`;
+      label = `Square ${num}, taken${sq.n ? ` by ${sq.n}` : ''}${showPl ? `, supporting ${sq.p}` : ''}${status ? `, ${status.toLowerCase()}` : ''}${sq.m ? ', yours' : ''}${this.watch.has(i) ? ', watching' : ''}`;
     }
-    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${this.watch.has(i) ? 'watched' : ''} ${sq.w ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
+    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${this.watch.has(i) && !sq.m ? 'watched' : ''} ${sq.w ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
       style="grid-row:${row};grid-column:${col}" data-i="${i}" data-r="${row}" data-c="${col}" aria-label="${label}" aria-pressed="${selected}">${inner}${w}</button>`;
   }
 
@@ -226,7 +246,7 @@ export class SquaresView {
     const wins = b.periods.filter((p) => p.complete && p.square === i);
     const leadingIn = (b.lives?.length ? b.lives : b.live ? [b.live] : []).filter((l) => l.square === i);
     const leading = leadingIn[0];
-    const status = sq.s === 'a' ? 'Available' : sq.s === 'p' ? 'Reserved · Paid' : 'Reserved · Unpaid';
+    const status = sq.s === 'a' ? 'Available' : sq.s === 'p' ? 'Taken · Paid' : sq.s === 'u' ? 'Taken · Unpaid' : 'Taken';
     const watched = this.watch.has(i);
     const s = sheet({
       title: `Square #${i + 1}`,
@@ -239,6 +259,7 @@ export class SquaresView {
         ${leadingIn.map((l) => html`<p class="notice ok small">🔥 Currently leading${l.gameTag && (b.games?.length > 1) ? ` ${l.gameTag}` : ''} — ${c.topLabel} ${l.top}, ${c.leftLabel} ${l.left}</p>`)}
         ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}</p>` : ''}
         <dl class="kv" style="margin:1rem 0">
+          ${c.showPlayer && sq.p ? html`<dt>Supporting</dt><dd><b>${sq.p}</b></dd>` : ''}
           <dt>Row / column</dt><dd>Row ${r + 1}, column ${col + 1}</dd>
           <dt>${c.topLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${topD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
           <dt>${c.leftLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${leftD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
@@ -286,7 +307,7 @@ export class SquaresView {
         const sq = b.squares[i];
         const wins = b.periods.filter((p) => p.complete && p.square === i);
         return html`<button class="mine-item" style="text-align:left;background:#fff;cursor:pointer" data-detail="${i}">
-          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Reserved')}</b>${(b.lives || []).some((l) => l.square === i) ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
+          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Taken')}${b.contest.showPlayer && sq.p ? html` <span class="muted small">(${sq.p})</span>` : ''}</b>${(b.lives || []).some((l) => l.square === i) ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
           ${wins.length ? html`<span class="small">🏆 ${wins.map((p) => p.short).join(', ')}</span>` : ''}</button>`;
       })}</div></div>`;
   }

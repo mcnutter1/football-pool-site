@@ -7,7 +7,7 @@ import { tenantUrl } from '../server/config.js';
 import { defaultSettings, normalizeSettings, getContest, audit } from '../server/lib/contests.js';
 import { scoreboard } from '../server/lib/espn.js';
 import { toRow } from '../server/lib/games.js';
-import { publicLabel } from '../server/lib/players.js';
+import { fullName } from '../server/lib/players.js';
 import { makeReference, nowIso, privacyName, secureShuffle } from '../server/lib/util.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -85,7 +85,7 @@ function createContest(slug, title, patch, evs, robCount) {
     const isRob = b.fullName === ROB.fullName;
     const created = new Date(Date.now() - Math.floor(Math.random() * 6 * 86400_000)).toISOString();
     const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, player_id, player_number, display_name, payment_method, amount_cents, source, notes, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?, 'public', ?, ?)`, c.id, makeReference(), b.fullName, b.phone, b.email, publicLabel(player), player.id, player.number,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?, 'public', ?, ?)`, c.id, makeReference(), b.fullName, b.phone, b.email, fullName(player), player.id, player.number,
     privacyName(b.fullName), method, price * b.count, isRob ? 'QA tester' : '', created);
     const mine = squares.slice(p, p + b.count);
     p += b.count;

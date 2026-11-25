@@ -36,7 +36,7 @@ before(async () => {
   csrf = await signup(agent, 'owner@example.com', T);
   const r = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
     type: 'squares', title: 'Test Pool', slug: 'pool',
-    settings: { price_cents: 1000, top_label: 'NFC', left_label: 'AFC', payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
+    settings: { price_cents: 1000, show_paid: true, top_label: 'NFC', left_label: 'AFC', payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
     games: [{ provider: 'manual', name: 'Big Game', home: { name: 'AFC Champ' }, away: { name: 'NFC Champ' } }],
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -377,4 +377,32 @@ test('score audit lists every result; disputed results need an explicit, logged 
   assert.equal(db.get("SELECT verify_status s FROM results WHERE contest_id = ? AND period_key = 'final'", contestId).s, 'manual');
   assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({ confirm: true })).status, 404, 'nothing left to approve');
   assert.ok(db.get("SELECT 1 FROM audit_log WHERE contest_id = ? AND action = 'result_approved_manually'", contestId));
+});
+
+test('payment status is hidden by default; player tag shows only when enabled and never a full surname', async () => {
+  const row = db.get('SELECT settings FROM contests WHERE id = ?', contestId);
+  const original = row.settings;
+  const set = (patch) => db.run('UPDATE contests SET settings = ? WHERE id = ?', JSON.stringify({ ...JSON.parse(original), ...patch }), contestId);
+  const taken = db.get('SELECT order_id, square_idx FROM reservations WHERE contest_id = ? AND released_at IS NULL LIMIT 1', contestId);
+  db.run("UPDATE orders SET player_name = 'Jake Sullivan', player_number = '12' WHERE id = ?", taken.order_id);
+  try {
+    set({ show_paid: false, show_player: false });
+    let b = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+    assert.ok(b.squares.filter((q) => q.s !== 'a').every((q) => q.s === 't'), 'everyone sees "taken"');
+    assert.equal(b.counts.paid, undefined);
+    assert.equal(b.counts.taken, b.counts.total - b.counts.available);
+    assert.equal(b.squares[taken.square_idx].p, undefined);
+    assert.ok(!JSON.stringify(b).includes('"paid"'));
+
+    set({ show_paid: false, show_player: true });
+    b = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+    assert.equal(b.squares[taken.square_idx].p, '#12 Jake S.');
+    assert.equal(b.squares[taken.square_idx].pn, '#12');
+    assert.ok(!JSON.stringify(b).includes('Sullivan'));
+
+    const admin = (await agent.get(`/api/admin/t/${T}/c/${contestId}`)).body.board;
+    assert.ok(admin.squares.filter((q) => q.s !== 'a').every((q) => q.s === 'p' || q.s === 'u'), 'admins always see payment status');
+  } finally {
+    db.run('UPDATE contests SET settings = ? WHERE id = ?', original, contestId);
+  }
 });

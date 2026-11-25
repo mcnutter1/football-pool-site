@@ -54,9 +54,10 @@ function multiScore(b) {
     const live = g.state === 'in' || g.state === 'half';
     return html`<div class="ms-row ${live ? 'live' : ''}"><span class="ms-n">G${i + 1}</span>
       <span class="ms-team">${teamBadge(g.away)}<b>${g.away.abbr}</b></span>
-      <span class="ms-score">${g.state === 'pre' ? '@' : html`${g.awayScore}<i>–</i>${g.homeScore}`}</span>
+      <span class="ms-score">${g.state === 'pre' ? '@' : html`<span class="no-print">${g.awayScore}<i>–</i>${g.homeScore}</span><span class="print-only-inline">@</span>`}</span>
       <span class="ms-team right"><b>${g.home.abbr}</b>${teamBadge(g.home)}</span>
-      <span class="ms-state">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : gameStateLabel(g)}</span></div>`;
+      <span class="ms-state print-only-inline">${fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+      <span class="ms-state no-print">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : gameStateLabel(g)}</span></div>`;
   })}<div class="ms-foot">One board for all ${b.games.length} games · ${b.contest.topLabel} = away team · ${b.contest.leftLabel} = home team</div></div>`;
 }
 
@@ -73,12 +74,14 @@ function scorebug(b) {
   return html`<div class="scorebug" aria-live="polite">
     ${team(g.away, 'away', false)}
     <div class="mid">
-      ${g.state === 'pre' ? html`<div style="font-size:1.4rem;font-family:var(--font-head)">VS</div>` : html`<div class="row" style="gap:.6rem;justify-content:center"><span class="pts">${g.awayScore}</span><span style="opacity:.5">–</span><span class="pts">${g.homeScore}</span></div>`}
-      ${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : html`<span class="when">${g.state === 'pre' ? fmtDate(g.startTime) : gameStateLabel(g)}</span>`}
+      <div class="${g.state === 'pre' ? '' : 'print-only'}" style="font-size:1.4rem;font-family:var(--font-head)">VS</div>
+      ${g.state === 'pre' ? '' : html`<div class="row no-print" style="gap:.6rem;justify-content:center"><span class="pts">${g.awayScore}</span><span style="opacity:.5">–</span><span class="pts">${g.homeScore}</span></div>`}
+      <span class="when print-only-inline">${fmtDate(g.startTime)}</span>
+      <span class="no-print">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : html`<span class="when">${g.state === 'pre' ? fmtDate(g.startTime) : gameStateLabel(g)}</span>`}</span>
       ${g.name ? html`<span class="when">${g.name}</span>` : ''}
     </div>
     ${team(g.home, 'home', true)}
-    ${g.state !== 'pre' ? html`<table class="linescore" style="grid-column:1/-1"><thead><tr><th></th>${cols.map((i) => html`<th>${i < 4 ? i + 1 : 'OT'}</th>`)}<th>T</th></tr></thead>
+    ${g.state !== 'pre' ? html`<table class="linescore no-print" style="grid-column:1/-1"><thead><tr><th></th>${cols.map((i) => html`<th>${i < 4 ? i + 1 : 'OT'}</th>`)}<th>T</th></tr></thead>
       <tbody>${[['away', g.away, g.awayLines, g.awayScore], ['home', g.home, g.homeLines, g.homeScore]].map(([, t, l, s]) => html`<tr><td>${t.abbr}</td>${cols.map((i) => html`<td>${l[i] ?? '–'}</td>`)}<td class="tot">${s}</td></tr>`)}</tbody></table>` : ''}
   </div>`;
 }
