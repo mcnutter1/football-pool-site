@@ -256,3 +256,39 @@ test('signup requires email confirmation when enabled; confirming signs in; pass
     config.requireEmailVerification = false;
   }
 });
+
+test('roster: pick a player on entry, edits sync to open pools, removal keeps history', async () => {
+  const add = await agent.post(`/api/admin/t/${T}/players`).set('x-csrf-token', csrf).send({ players: [{ number: '12', firstName: 'Jake', lastName: 'Smith' }, { number: '7', firstName: 'Ava', lastName: 'Martinez' }] });
+  assert.equal(add.status, 201);
+  const players = (await agent.get(`/api/admin/t/${T}/players`)).body.players;
+  assert.deepEqual(players.map((p) => p.number), ['7', '12'], 'sorted by number');
+  const jake = players.find((p) => p.first_name === 'Jake');
+
+  const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Roster Pool', slug: 'roster', settings: { price_cents: 500, payment: { methods: ['cash'] } },
+    games: [{ provider: 'manual', home: { name: 'A' }, away: { name: 'B' } }],
+  });
+  await agent.post(`/api/admin/t/${T}/c/${c.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  const board = (await request(app).get(`/api/t/${T}/c/roster`)).body;
+  assert.ok(board.roster.some((r) => r.label === '#12 · Jake S.'), 'public label hides surname');
+  assert.ok(!JSON.stringify(board.roster).includes('Smith'));
+
+  const r = await request(app).post(`/api/t/${T}/c/roster/reservations`).send({ ...person, paymentMethod: 'cash', playerName: undefined, playerId: jake.id, squares: [5] });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const order = () => ({ ...db.get("SELECT player_id, player_name, player_number FROM orders WHERE reference = ?", r.body.order.reference) });
+  assert.deepEqual(order(), { player_id: jake.id, player_name: 'Jake Smith', player_number: '12' });
+
+  await agent.patch(`/api/admin/t/${T}/players/${jake.id}`).set('x-csrf-token', csrf).send({ number: '21', firstName: 'Jacob', lastName: 'Smith' });
+  assert.equal(order().player_number, '21', 'open pool picks up the edit');
+
+  await agent.post(`/api/admin/t/${T}/c/${c.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'final' });
+  await agent.patch(`/api/admin/t/${T}/players/${jake.id}`).set('x-csrf-token', csrf).send({ number: '99', firstName: 'Jacob', lastName: 'Smith' });
+  assert.equal(order().player_number, '21', 'final pool keeps its snapshot');
+
+  assert.equal((await agent.delete(`/api/admin/t/${T}/players/${jake.id}`).set('x-csrf-token', csrf)).status, 200);
+  assert.deepEqual(order(), { player_id: jake.id, player_name: 'Jacob Smith', player_number: '21' }, 'history retained after removal');
+  const after = (await agent.get(`/api/admin/t/${T}/players`)).body.players;
+  assert.ok(!after.some((p) => p.id === jake.id), 'removed player hidden from roster');
+  const bad = await request(app).post(`/api/t/${T}/c/pool/reservations`).send({ ...person, playerId: jake.id, squares: [77] });
+  assert.equal(bad.status === 400 || bad.status === 409, true, 'removed player cannot be picked');
+});

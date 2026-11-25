@@ -191,9 +191,35 @@ async function branding() {
 
 // ---------------- Team ----------------
 async function team() {
-  const data = await api(`/admin/t/${T}/members`);
+  const [data, all] = await Promise.all([api(`/admin/t/${T}/members`), api(`/admin/t/${T}/players?archived=1`)]);
+  const players = all.players.filter((p) => !p.archived_at);
+  const archived = all.players.filter((p) => p.archived_at);
   const isOwner = ctx.info.role === 'owner' || ctx.info.role === 'platform';
+  const editing = Number(new URLSearchParams(location.search).get('edit')) || null;
   setView(html`<div class="page-head"><h1>Team</h1></div>
+    <div class="card" id="players"><h3 class="card-title">🧢 Players <span class="chip">${players.length}</span></h3>
+      <p class="small muted">Families pick from this list when they enter a pool, so every entry is credited to the right player. Removing a player hides them from new entries — past results keep their name and number.</p>
+      ${players.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th style="width:5rem">#</th><th>Name</th><th>Entries</th><th></th></tr></thead><tbody>
+        ${players.map((p) => (editing === p.id
+          ? html`<tr><td colspan="4"><form class="row" data-edit-player="${p.id}" novalidate style="gap:.4rem">
+              <input class="input" name="number" value="${p.number}" placeholder="#" maxlength="4" style="width:4.5rem">
+              <input class="input" name="firstName" value="${p.first_name}" placeholder="First" required maxlength="40" style="flex:1 1 8rem">
+              <input class="input" name="lastName" value="${p.last_name}" placeholder="Last" maxlength="40" style="flex:1 1 8rem">
+              <button class="btn btn-sm btn-primary" type="submit">Save</button><a class="btn btn-sm" href="${ROOT}/team" data-link>Cancel</a></form></td></tr>`
+          : html`<tr><td><b class="mono">${p.number ? `#${p.number}` : '—'}</b></td><td>${p.first_name} ${p.last_name}</td><td class="small muted">${p.entries}</td>
+              <td class="actions-cell"><a class="btn btn-xs" href="${ROOT}/team?edit=${p.id}#players" data-link>Edit</a> <button class="btn btn-xs btn-danger" data-remove-player="${p.id}" data-name="${p.first_name} ${p.last_name}">Remove</button></td></tr>`))}
+      </tbody></table></div>` : html`<p class="notice small">No players yet. Add your roster below.</p>`}
+      <form class="row" id="add-player" novalidate style="gap:.4rem;margin-top:.9rem">
+        <input class="input" name="number" placeholder="#" maxlength="4" style="width:4.5rem" inputmode="numeric">
+        <input class="input" name="firstName" placeholder="First name" required maxlength="40" style="flex:1 1 8rem">
+        <input class="input" name="lastName" placeholder="Last name" maxlength="40" style="flex:1 1 8rem">
+        <button class="btn btn-primary btn-sm" type="submit">＋ Add player</button></form>
+      <details style="margin-top:.75rem"><summary class="small" style="cursor:pointer;font-weight:700">Paste a whole roster</summary>
+        <form id="bulk-players" novalidate style="margin-top:.5rem"><textarea class="input" name="list" rows="6" placeholder="One player per line, e.g.\n12 Jake Smith\n7 Ava Martinez\nLeo Chen"></textarea>
+          <button class="btn btn-sm" type="submit" style="margin-top:.5rem">Add all</button></form></details>
+      ${archived.length ? html`<details style="margin-top:.75rem"><summary class="small muted" style="cursor:pointer">Removed players (${archived.length})</summary>
+        <ul class="small">${archived.map((p) => html`<li>${p.number ? `#${p.number} ` : ''}${p.first_name} ${p.last_name} <button class="link-btn small" data-restore-player="${p.id}">Restore</button></li>`)}</ul></details>` : ''}
+    </div>
     <div class="card"><h3 class="card-title">Admins</h3>
       <div class="table-wrap"><table class="table cards"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
       ${data.members.map((m) => html`<tr><td data-label="Name"><b>${m.name}</b>${m.id === data.me ? html` <span class="chip">You</span>` : ''}</td><td data-label="Email">${m.email}</td><td data-label="Role">${m.role}</td>
@@ -212,6 +238,34 @@ async function team() {
     try { await api(`/admin/t/${T}/members/${b.dataset.remove}`, { method: 'DELETE' }); route(); } catch (err) { toast(err.message, 'err'); }
   });
   on(view(), 'click', '[data-revoke]', async (_e, b) => { await api(`/admin/t/${T}/invites/${b.dataset.revoke}`, { method: 'DELETE' }); route(); });
+  const playerBody = (f) => ({ number: f.number.value, firstName: f.firstName.value, lastName: f.lastName.value });
+  $('#add-player').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api(`/admin/t/${T}/players`, { method: 'POST', body: playerBody(e.target) }); toast('Player added', 'ok'); await route(); $('#add-player [name=number]')?.focus(); } catch (err) { toast(err.message, 'err'); }
+  });
+  $('#bulk-players').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const list = e.target.list.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const m = /^#?([0-9A-Za-z]{1,4})[\s,.-]+(.+)$/.exec(l);
+      const hasNum = m && /\d/.test(m[1]);
+      const name = (hasNum ? m[2] : l).replace(/^[,\s]+/, '').split(/\s+/);
+      return { number: hasNum ? m[1] : '', firstName: name[0], lastName: name.slice(1).join(' ') };
+    });
+    if (!list.length) return;
+    try { const r = await api(`/admin/t/${T}/players`, { method: 'POST', body: { players: list } }); toast(`Added ${r.added} players`, 'ok'); route(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on(view(), 'submit', '[data-edit-player]', async (e, f) => {
+    e.preventDefault();
+    try { await api(`/admin/t/${T}/players/${f.dataset.editPlayer}`, { method: 'PATCH', body: playerBody(f) }); toast('Player updated', 'ok'); navigate('/team', { replace: true }); } catch (err) { toast(err.message, 'err'); }
+  });
+  on(view(), 'click', '[data-remove-player]', async (_e, b) => {
+    if (!(await confirmDialog({ title: `Remove ${b.dataset.name}?`, message: 'They will no longer appear in the player list for new entries. Existing entries and past results keep their name and number.', confirmText: 'Remove', danger: true }))) return;
+    await api(`/admin/t/${T}/players/${b.dataset.removePlayer}`, { method: 'DELETE' });
+    toast('Player removed', 'ok');
+    route();
+  });
+  on(view(), 'click', '[data-restore-player]', async (_e, b) => { await api(`/admin/t/${T}/players/${b.dataset.restorePlayer}/restore`, { method: 'POST' }); route(); });
+  if (editing) document.querySelector(`[data-edit-player="${editing}"] [name=firstName]`)?.focus();
   $('#invite-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;

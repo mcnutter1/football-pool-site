@@ -15,8 +15,33 @@ export async function contestPage(id) {
 
   const load = async () => { st.data = await api(API); };
   const loadOrders = async () => { st.orders = await api(`${API}/orders`); };
+  const loadPlayers = async () => { st.players = (await api(`/admin/t/${T}/players`)).players; };
   setView(html`<div class="page-loading"><div class="spinner"></div></div>`);
-  await Promise.all([load(), loadOrders()]);
+  await Promise.all([load(), loadOrders(), loadPlayers()]);
+
+  const playerLabel = (o) => (o.player_name ? `${o.player_number ? `#${o.player_number} ` : ''}${o.player_name}` : '');
+  function playerPicker(o) {
+    const players = st.players || [];
+    const cur = o?.player_id && players.some((p) => p.id === o.player_id) ? String(o.player_id) : '';
+    const keep = o && !cur && o.player_name;
+    return html`<label class="field"><span>Player</span><select name="playerId" data-admin-player>
+        ${keep ? html`<option value="keep" selected>${playerLabel(o)} (current)</option>` : html`<option value="">— None —</option>`}
+        ${players.map((p) => html`<option value="${p.id}" ${cur === String(p.id) ? 'selected' : ''}>${p.number ? `#${p.number} ` : ''}${p.first_name} ${p.last_name}</option>`)}
+        <option value="other">Other (type a name)…</option></select></label>
+      <label class="field hidden" data-admin-player-other><span>Player name</span><input name="playerName" maxlength="60"></label>`;
+  }
+  function wirePicker(form) {
+    const sel = form.querySelector('[data-admin-player]');
+    const other = form.querySelector('[data-admin-player-other]');
+    sel?.addEventListener('change', () => other.classList.toggle('hidden', sel.value !== 'other'));
+  }
+  function readPicker(f) {
+    const val = f.playerId.value;
+    if (val === 'keep') return {};
+    if (val === 'other') return { playerName: f.playerName.value };
+    if (!val) return { playerName: '' };
+    return { playerId: Number(val) };
+  }
 
   const c = () => st.data.contest;
   const isSq = () => c().type === 'squares';
@@ -135,7 +160,7 @@ export async function contestPage(id) {
       const status = paid === o.items.length ? 'paid' : paid ? 'partial' : 'unpaid';
       if (f.status && f.status !== status) return false;
       if (f.method && o.payment_method !== f.method) return false;
-      if (q && ![o.full_name, o.phone, o.email, o.player_name, o.reference, ...o.items.map((i) => (i.square_idx != null ? `#${i.square_idx + 1}` : i.entry_name))].join(' ').toLowerCase().includes(q)) return false;
+      if (q && ![o.full_name, o.phone, o.email, o.player_name, o.player_number, o.reference, ...o.items.map((i) => (i.square_idx != null ? `#${i.square_idx + 1}` : i.entry_name))].join(' ').toLowerCase().includes(q)) return false;
       return true;
     });
   }
@@ -153,7 +178,7 @@ export async function contestPage(id) {
     };
     const tbl = (title, rows) => html`<div class="card"><h3 class="card-title">${title}</h3><table class="table"><thead><tr><th></th><th>#</th><th>Collected</th><th>Outstanding</th></tr></thead><tbody>
       ${rows.map(([k, r]) => html`<tr><td><b>${k}</b></td><td>${r.count}</td><td style="color:var(--ok)">${money(r.collected)}</td><td style="color:var(--warn)">${money(r.outstanding)}</td></tr>`)}</tbody></table></div>`;
-    return html`<div class="grid-2" style="margin-top:1rem;align-items:start;gap:1rem">${tbl('By player', by((o) => o.player_name))}${tbl('By payment method', by((o) => methodName(o.payment_method)))}</div>`;
+    return html`<div class="grid-2" style="margin-top:1rem;align-items:start;gap:1rem">${tbl('By player', by((o) => playerLabel(o)))}${tbl('By payment method', by((o) => methodName(o.payment_method)))}</div>`;
   }
 
   function entriesTab() {
@@ -172,7 +197,7 @@ export async function contestPage(id) {
           const allPaid = paid === o.items.length;
           return html`<tr>
             <td data-label="Who"><b>${o.full_name}</b> ${o.source !== 'public' ? html`<span class="chip">${o.source}</span>` : ''}<div class="small">${o.phone}${o.email ? html` · ${o.email}` : ''}</div>
-              <div class="small muted">${o.player_name ? html`Player: <b>${o.player_name}</b> · ` : ''}<span class="mono">${o.reference}</span> · ${fmtDate(o.created_at)}</div>${o.notes ? html`<div class="small" style="color:var(--ink-2)">📝 ${o.notes}</div>` : ''}</td>
+              <div class="small muted">${o.player_name ? html`Player: <b>${playerLabel(o)}</b> · ` : ''}<span class="mono">${o.reference}</span> · ${fmtDate(o.created_at)}</div>${o.notes ? html`<div class="small" style="color:var(--ink-2)">📝 ${o.notes}</div>` : ''}</td>
             <td data-label="${isSq() ? 'Squares' : 'Entry'}">${isSq() ? html`<div class="sqs row" style="gap:.25rem">${o.items.map((i) => html`<button class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" style="cursor:pointer" data-item-pay="${i.id}" data-to="${i.payment_status === 'paid' ? 'unpaid' : 'paid'}" title="Toggle paid">#${i.square_idx + 1}</button>`)}</div>`
               : o.items.map((i) => html`<div>${i.entry_name}${i.tiebreaker != null ? html` <span class="muted small">TB ${i.tiebreaker}</span>` : ''}</div>`)}</td>
             <td data-label="Amount"><b>${money(o.items.reduce((a, i) => a + i.amount_cents, 0))}</b><div class="small muted">${methodName(o.payment_method)}</div></td>
@@ -389,7 +414,7 @@ export async function contestPage(id) {
     const s = sheet({
       title: isSq() ? `Square #${squareIdx + 1}` : o.full_name,
       body: html`<dl class="kv"><dt>Name</dt><dd>${o.full_name}</dd><dt>Phone</dt><dd>${o.phone ? html`<a href="tel:${o.phone.replace(/[^\d+]/g, '')}">${o.phone}</a>` : '—'}</dd>
-        ${o.email ? html`<dt>Email</dt><dd>${o.email}</dd>` : ''}<dt>Player</dt><dd>${o.player_name || '—'}</dd><dt>Method</dt><dd>${methodName(o.payment_method)}</dd>
+        ${o.email ? html`<dt>Email</dt><dd>${o.email}</dd>` : ''}<dt>Player</dt><dd>${playerLabel(o) || '—'}</dd><dt>Method</dt><dd>${methodName(o.payment_method)}</dd>
         <dt>Reference</dt><dd class="mono">${o.reference}</dd><dt>Reserved</dt><dd>${fmtDate(o.created_at)}</dd>
         ${isSq() ? html`<dt>Squares</dt><dd>${o.items.map((i) => html`<span class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" style="margin:0 .2rem .2rem 0">#${i.square_idx + 1}</span>`)}</dd>` : ''}</dl>
         <div class="stack" style="margin-top:1rem">
@@ -413,16 +438,17 @@ export async function contestPage(id) {
       title: 'Edit entry',
       body: html`<form novalidate><label class="field"><span>Full name</span><input name="fullName" value="${o.full_name}" required></label>
         <div class="grid-2"><label class="field"><span>Phone</span><input name="phone" type="tel" value="${o.phone}"></label><label class="field"><span>Email</span><input name="email" type="email" value="${o.email}"></label></div>
-        <div class="grid-2"><label class="field"><span>Player</span><input name="playerName" value="${o.player_name}"></label>
+        <div class="grid-2"><div>${playerPicker(o)}</div>
           <label class="field"><span>Payment method</span><select name="paymentMethod">${['venmo', 'cash', 'other'].map((m) => html`<option value="${m}" ${o.payment_method === m ? 'selected' : ''}>${methodName(m)}</option>`)}</select></label></div>
         <label class="field"><span>Private notes</span><textarea name="notes" maxlength="500">${o.notes}</textarea></label>
         <p class="error-text" data-error></p><button class="btn btn-primary btn-block" type="submit">Save</button></form>`,
     });
+    wirePicker(s.el.querySelector('form'));
     s.el.querySelector('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = e.target;
       try {
-        await api(`${API}/orders/${o.id}`, { method: 'PATCH', body: { fullName: f.fullName.value, phone: f.phone.value, email: f.email.value, playerName: f.playerName.value, paymentMethod: f.paymentMethod.value, notes: f.notes.value } });
+        await api(`${API}/orders/${o.id}`, { method: 'PATCH', body: { fullName: f.fullName.value, phone: f.phone.value, email: f.email.value, ...readPicker(f), paymentMethod: f.paymentMethod.value, notes: f.notes.value } });
         s.close(); toast('Saved', 'ok'); await reload();
       } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
     });
@@ -436,16 +462,17 @@ export async function contestPage(id) {
       body: html`<form novalidate><p class="small muted">${squares.map((i) => `#${i + 1}`).join(', ')} · ${money(squares.length * k.settings.price_cents)}</p>
         <label class="field"><span>Full name</span><input name="fullName" required autofocus></label>
         <div class="grid-2"><label class="field"><span>Phone (optional)</span><input name="phone" type="tel"></label><label class="field"><span>Email (optional)</span><input name="email" type="email"></label></div>
-        <div class="grid-2"><label class="field"><span>${k.settings.collect.player_label}</span><input name="playerName"></label>
+        <div class="grid-2"><div>${playerPicker(null)}</div>
           <label class="field"><span>Method</span><select name="paymentMethod">${['cash', 'venmo', 'other'].map((m) => html`<option value="${m}">${methodName(m)}</option>`)}</select></label></div>
         <label class="check"><input type="checkbox" name="paid" checked> Already paid</label>
         <p class="error-text" data-error></p><button class="btn btn-primary btn-block btn-lg" type="submit" style="margin-top:1rem">Add to board</button></form>`,
     });
+    wirePicker(s.el.querySelector('form'));
     s.el.querySelector('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = e.target;
       try {
-        const r = await api(`${API}/manual-reservation`, { method: 'POST', body: { squares, fullName: f.fullName.value, phone: f.phone.value, email: f.email.value, playerName: f.playerName.value, paymentMethod: f.paymentMethod.value, paid: f.paid.checked } });
+        const r = await api(`${API}/manual-reservation`, { method: 'POST', body: { squares, fullName: f.fullName.value, phone: f.phone.value, email: f.email.value, ...readPicker(f), paymentMethod: f.paymentMethod.value, paid: f.paid.checked } });
         st.adminSel.clear(); s.close(); toast(`Added · ref ${r.reference}`, 'ok'); await reload();
       } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
     });

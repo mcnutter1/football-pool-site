@@ -11,6 +11,7 @@ import { sendMail } from '../lib/mailer.js';
 import { pickemBoard } from '../lib/pickem.js';
 import { squaresBoard } from '../lib/squares.js';
 import { publicTenant } from '../lib/tenants.js';
+import { publicRoster, resolvePlayer } from '../lib/players.js';
 import { conflict, badRequest, notFound, makeReference, money, privacyName, v, HttpError, nowIso } from '../lib/util.js';
 
 export function loadPublic(db, req, { allowDraft = true } = {}) {
@@ -73,6 +74,7 @@ export function buildBoard(db, tenant, contest, { deviceId, admin = false } = {}
     contest: publicContest(contest, tenant),
     accepting: acc.ok,
     acceptingReason: acc.ok ? null : acc.reason,
+    roster: contest.settings.collect.player && acc.ok ? publicRoster(db, tenant.id) : [],
     serverTime: nowIso(),
     ...data,
   };
@@ -89,18 +91,22 @@ function withBusyRetry(fn, attempts = 3) {
   }
 }
 
-function participant(contest, b) {
+function participant(db, contest, b) {
   const s = contest.settings;
   if (b.confirm !== true) throw badRequest('Please confirm your entry details');
   const fullName = v.str(b.fullName, 'Full name', { min: 2, max: 80, required: true });
   if (!/\s/.test(fullName)) throw badRequest('Please enter your first and last name', { field: 'Full name' });
   const phone = s.collect.phone ? v.phone(b.phone, 'Phone number', true) : '';
-  const playerName = s.collect.player ? v.str(b.playerName, s.collect.player_label, { max: 60, required: true }) : '';
+  let player = { player_id: null, player_name: '', player_number: '' };
+  if (s.collect.player) {
+    if (b.playerId) player = resolvePlayer(db, contest.tenant_id, b.playerId);
+    else player.player_name = v.str(b.playerName, s.collect.player_label, { max: 60, required: true });
+  }
   const email = s.collect.email === 'off' ? '' : v.email(b.email, 'Email', s.collect.email === 'required');
   const paymentMethod = String(b.paymentMethod || '');
   if (!s.payment.methods.includes(paymentMethod)) throw badRequest('Choose a payment method');
   const idem = typeof b.idempotencyKey === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.idempotencyKey) ? b.idempotencyKey : null;
-  return { fullName, phone, playerName, email, paymentMethod, idem, displayName: privacyName(fullName) };
+  return { fullName, phone, ...player, email, paymentMethod, idem, displayName: privacyName(fullName) };
 }
 
 function orderPayload(db, contest, order) {
@@ -143,7 +149,7 @@ async function sendReceipt(db, tenant, contest, order) {
     await sendMail(db, {
       to: s.notify_admin_email,
       subject: `New ${contest.title} reservation ${order.reference}`,
-      text: `${order.full_name} (${order.phone}) reserved ${what} — ${money(order.amount_cents)} via ${order.payment_method}.\nPlayer: ${order.player_name}`,
+      text: `${order.full_name} (${order.phone}) reserved ${what} — ${money(order.amount_cents)} via ${order.payment_method}.\nPlayer: ${order.player_number ? `#${order.player_number} ` : ''}${order.player_name}`,
       heading: tenant.name,
     });
   }
@@ -209,7 +215,7 @@ export function publicRoutes(db) {
     const squares = [...new Set(raw.map(Number))];
     if (!squares.length || squares.some((i) => !Number.isInteger(i) || i < 0 || i >= total)) throw badRequest('Select at least one valid square');
     if (squares.length > s.max_per_order) throw badRequest(`You can reserve up to ${s.max_per_order} squares at a time`);
-    const p = participant(contest, b);
+    const p = participant(db, contest, b);
 
     const out = withBusyRetry(() => db.tx(() => {
       if (p.idem) {
@@ -223,8 +229,8 @@ export function publicRoutes(db) {
       const taken = db.all(`SELECT square_idx FROM reservations WHERE contest_id = ? AND released_at IS NULL AND square_idx IN (${ph})`, contest.id, ...squares).map((x) => x.square_idx);
       if (taken.length) throw conflict(`Square${taken.length > 1 ? 's' : ''} ${taken.map((i) => `#${i + 1}`).join(', ')} ${taken.length > 1 ? 'were' : 'was'} just reserved by someone else. Please pick another.`, { taken });
       const price = fresh.settings.price_cents;
-      const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, display_name, payment_method, amount_cents, idempotency_key)
-        VALUES (?,?,?,?,?,?,?,?,?,?)`, contest.id, makeReference(), p.fullName, p.phone, p.email, p.playerName, p.displayName, p.paymentMethod, price * squares.length, p.idem);
+      const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, player_id, player_number, display_name, payment_method, amount_cents, idempotency_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, contest.id, makeReference(), p.fullName, p.phone, p.email, p.player_name, p.player_id, p.player_number, p.displayName, p.paymentMethod, price * squares.length, p.idem);
       db.run('INSERT OR IGNORE INTO order_devices(order_id, device_id) VALUES (?,?)', ord.id, req.deviceId);
       try {
         for (const idx of squares) db.run('INSERT INTO reservations(contest_id, order_id, square_idx, amount_cents) VALUES (?,?,?,?)', contest.id, ord.id, idx, price);
@@ -251,7 +257,7 @@ export function publicRoutes(db) {
     const b = req.body || {};
     const s = contest.settings;
     const games = contestGames(db, contest.id).filter((g) => g.state !== 'canceled');
-    const p = participant(contest, b);
+    const p = participant(db, contest, b);
     const picks = b.picks && typeof b.picks === 'object' ? b.picks : {};
     const conf = b.confidence && typeof b.confidence === 'object' ? b.confidence : {};
     for (const g of games) {
@@ -274,8 +280,8 @@ export function publicRoutes(db) {
       if (pickemLocked(fresh, freshGames)) throw conflict('Picks are locked — the first game has started.', { closed: true });
       const acc = isAcceptingEntries(fresh, freshGames);
       if (!acc.ok) throw conflict(acc.reason, { closed: true });
-      const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, display_name, payment_method, amount_cents, idempotency_key)
-        VALUES (?,?,?,?,?,?,?,?,?,?)`, contest.id, makeReference(), p.fullName, p.phone, p.email, p.playerName, p.displayName, p.paymentMethod, fresh.settings.price_cents, p.idem);
+      const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, player_id, player_number, display_name, payment_method, amount_cents, idempotency_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, contest.id, makeReference(), p.fullName, p.phone, p.email, p.player_name, p.player_id, p.player_number, p.displayName, p.paymentMethod, fresh.settings.price_cents, p.idem);
       db.run('INSERT OR IGNORE INTO order_devices(order_id, device_id) VALUES (?,?)', ord.id, req.deviceId);
       const e = db.run('INSERT INTO pickem_entries(contest_id, order_id, entry_name, tiebreaker, amount_cents) VALUES (?,?,?,?,?)',
         contest.id, ord.id, entryName, tiebreaker, fresh.settings.price_cents);

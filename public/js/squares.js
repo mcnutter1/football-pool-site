@@ -282,7 +282,7 @@ export class SquaresView {
         <div class="field"><span class="label">Your squares</span>
           <div class="sel-list">${sel.map((i) => html`<span class="sel-pill">#${i + 1}<button type="button" data-remove="${i}" aria-label="Remove square ${i + 1}">✕</button></span>`)}</div></div>
         <div class="total-line"><span>${sel.length} × ${money(c.priceCents)}</span><b>${money(sel.length * c.priceCents)}</b></div>
-        ${participantFields(c)}
+        ${participantFields(c, { roster: b.roster || [] })}
         <p class="error-text" data-error role="alert"></p>
         <div class="sheet-foot"><button type="submit" class="btn btn-primary btn-lg btn-block">Reserve ${sel.length} square${sel.length > 1 ? 's' : ''} · ${money(sel.length * c.priceCents)}</button></div>
       </form>`;

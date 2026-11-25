@@ -147,7 +147,7 @@ export class PickemView {
         <div class="field"><span class="label">Your picks</span><div class="pick-dots">${games.map((g) => html`<span class="pick-dot">${g[this.picks[g.id]]?.abbr || '?'}${c.scoring === 'confidence' ? `·${this.conf[g.id]}` : ''}</span>`)}
           ${c.tiebreaker ? html`<span class="pick-dot">TB ${this.tb}</span>` : ''}</div></div>
         <div class="total-line"><span>1 entry</span><b>${money(c.priceCents)}</b></div>
-        ${participantFields(c, { extra: html`<label class="field"><span>Entry name <span class="muted">(optional)</span></span><input name="entryName" maxlength="40" placeholder="e.g. Grandpa Joe's Picks"></label>` })}
+        ${participantFields(c, { roster: b.roster || [], extra: html`<label class="field"><span>Entry name <span class="muted">(optional)</span></span><input name="entryName" maxlength="40" placeholder="e.g. Grandpa Joe's Picks"></label>` })}
         <p class="error-text" data-error role="alert"></p>
         <div class="sheet-foot"><button class="btn btn-primary btn-lg btn-block" type="submit">Submit entry · ${money(c.priceCents)}</button></div>
       </form>`,

@@ -13,6 +13,7 @@ import {
   badRequest, conflict, csvCell, forbidden, makeReference, notFound, nowIso, privacyName, secureShuffle, slugify, v, RESERVED_SLUGS,
 } from '../lib/util.js';
 import { isUniqueViolation } from '../db.js';
+import { getPlayer, listPlayers, normalizePlayer, propagatePlayer, resolvePlayer } from '../lib/players.js';
 import { buildBoard } from './public.js';
 import { sendInvite } from './auth.js';
 import { sendMail } from '../lib/mailer.js';
@@ -195,6 +196,57 @@ export function adminRoutes(db) {
     res.json({ ok: true });
   });
 
+  // ---------- Players (roster) ----------
+  r.get('/t/:t/players', member, (req, res) => {
+    const players = listPlayers(db, req.tenant.id, { includeArchived: req.query.archived === '1' });
+    const counts = new Map(db.all(`SELECT player_id, COUNT(*) n FROM orders o JOIN contests c ON c.id = o.contest_id
+      WHERE c.tenant_id = ? AND o.player_id IS NOT NULL AND o.source != 'demo' GROUP BY player_id`, req.tenant.id).map((x) => [x.player_id, x.n]));
+    res.json({ players: players.map((p) => ({ ...p, entries: counts.get(p.id) || 0 })) });
+  });
+
+  r.post('/t/:t/players', member, (req, res) => {
+    const list = Array.isArray(req.body?.players) ? req.body.players : [req.body || {}];
+    if (list.length > 100) throw badRequest('Add up to 100 players at a time');
+    const rows = list.map(normalizePlayer);
+    db.tx(() => {
+      for (const p of rows) db.run('INSERT INTO players(tenant_id, first_name, last_name, number) VALUES (?,?,?,?)', req.tenant.id, p.first, p.last, p.number);
+      audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'players_added', details: rows.map((p) => `${p.number ? `#${p.number} ` : ''}${p.first} ${p.last}`.trim()), ip: req.ip });
+    });
+    res.status(201).json({ added: rows.length });
+  });
+
+  r.patch('/t/:t/players/:pid', member, (req, res) => {
+    const before = getPlayer(db, req.tenant.id, req.params.pid);
+    const p = normalizePlayer(req.body || {});
+    db.tx(() => {
+      db.run('UPDATE players SET first_name = ?, last_name = ?, number = ?, updated_at = ? WHERE id = ?', p.first, p.last, p.number, nowIso(), before.id);
+      propagatePlayer(db, getPlayer(db, req.tenant.id, before.id));
+      audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'player_edited', target: `player:${before.id}`,
+        details: { before: `#${before.number} ${before.first_name} ${before.last_name}`, after: `#${p.number} ${p.first} ${p.last}` }, ip: req.ip });
+    });
+    res.json({ ok: true });
+  });
+
+  // Removal archives the player: past entries keep the name/number snapshot.
+  r.delete('/t/:t/players/:pid', member, (req, res) => {
+    const p = getPlayer(db, req.tenant.id, req.params.pid);
+    db.run('UPDATE players SET archived_at = ?, updated_at = ? WHERE id = ?', nowIso(), nowIso(), p.id);
+    audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'player_removed', target: `player:${p.id}`, details: { name: `#${p.number} ${p.first_name} ${p.last_name}` }, ip: req.ip });
+    res.json({ ok: true });
+  });
+
+  r.post('/t/:t/players/:pid/restore', member, (req, res) => {
+    const p = getPlayer(db, req.tenant.id, req.params.pid);
+    db.run('UPDATE players SET archived_at = NULL, updated_at = ? WHERE id = ?', nowIso(), p.id);
+    res.json({ ok: true });
+  });
+
+  function pickPlayer(tenantId, b, existing) {
+    if (b.playerId) return resolvePlayer(db, tenantId, b.playerId);
+    if (b.playerName !== undefined) return { player_id: null, player_name: v.str(b.playerName, 'Player', { max: 60 }), player_number: '' };
+    return existing ? { player_id: existing.player_id, player_name: existing.player_name, player_number: existing.player_number } : { player_id: null, player_name: '', player_number: '' };
+  }
+
   // ---------- Contests ----------
   r.get('/t/:t/contests', member, (req, res) => {
     const rows = db.all("SELECT * FROM contests WHERE tenant_id = ? ORDER BY status = 'archived', created_at DESC", req.tenant.id).map(hydrateContest);
@@ -341,12 +393,12 @@ export function adminRoutes(db) {
     const fullName = v.str(b.fullName ?? o.full_name, 'Full name', { min: 2, max: 80, required: true });
     const phone = b.phone !== undefined ? v.phone(b.phone, 'Phone number', c.settings.collect.phone) : o.phone;
     const email = b.email !== undefined ? v.email(b.email, 'Email', false) : o.email;
-    const player = v.str(b.playerName ?? o.player_name, 'Player', { max: 60 });
+    const player = pickPlayer(req.tenant.id, b, o);
     const method = b.paymentMethod ? v.oneOf(b.paymentMethod, 'Payment method', ['venmo', 'cash', 'other']) : o.payment_method;
     const notes = v.text(b.notes ?? o.notes, 'Notes', 500);
     const rev = db.tx(() => {
-      db.run('UPDATE orders SET full_name=?, phone=?, email=?, player_name=?, payment_method=?, notes=?, display_name=? WHERE id=?',
-        fullName, phone, email, player, method, notes, privacyName(fullName), o.id);
+      db.run('UPDATE orders SET full_name=?, phone=?, email=?, player_name=?, player_id=?, player_number=?, payment_method=?, notes=?, display_name=? WHERE id=?',
+        fullName, phone, email, player.player_name, player.player_id, player.player_number, method, notes, privacyName(fullName), o.id);
       audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'order_edited', target: `order:${o.id}`,
         details: { before: { full_name: o.full_name, phone: o.phone, player: o.player_name, method: o.payment_method } }, ip: req.ip });
       return bumpRevision(db, c.id);
@@ -407,7 +459,7 @@ export function adminRoutes(db) {
     const fullName = v.str(b.fullName, 'Full name', { min: 2, max: 80, required: true });
     const phone = b.phone ? v.phone(b.phone, 'Phone number', false) : '';
     const email = v.email(b.email, 'Email', false);
-    const player = v.str(b.playerName, 'Player', { max: 60 });
+    const player = pickPlayer(req.tenant.id, b, null);
     const method = v.oneOf(b.paymentMethod || 'cash', 'Payment method', ['venmo', 'cash', 'other']);
     const paid = Boolean(b.paid);
     const price = c.settings.price_cents;
@@ -415,8 +467,8 @@ export function adminRoutes(db) {
     const rev = db.tx(() => {
       const taken = squares.filter((i) => db.get('SELECT 1 FROM reservations WHERE contest_id = ? AND square_idx = ? AND released_at IS NULL', c.id, i));
       if (taken.length) throw conflict(`Already reserved: ${taken.map((i) => `#${i + 1}`).join(', ')}`, { taken });
-      const o = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, display_name, payment_method, amount_cents, source)
-        VALUES (?,?,?,?,?,?,?,?,?,'admin')`, c.id, makeReference(), fullName, phone, email, player, privacyName(fullName), method, price * squares.length);
+      const o = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_name, player_id, player_number, display_name, payment_method, amount_cents, source)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,'admin')`, c.id, makeReference(), fullName, phone, email, player.player_name, player.player_id, player.player_number, privacyName(fullName), method, price * squares.length);
       try {
         for (const i of squares) db.run('INSERT INTO reservations(contest_id, order_id, square_idx, amount_cents, payment_status, paid_at) VALUES (?,?,?,?,?,?)', c.id, o.id, i, price, paid ? 'paid' : 'unpaid', paid ? nowIso() : null);
       } catch (err) {
@@ -548,16 +600,16 @@ export function adminRoutes(db) {
     const history = req.query.history === '1';
     const rows = c.type === 'squares'
       ? db.all(`SELECT r.square_idx + 1 item, r.amount_cents, r.payment_status, r.created_at, r.paid_at, r.released_at, r.release_reason,
-          o.reference, o.full_name, o.phone, o.email, o.player_name, o.payment_method, o.notes, o.source
+          o.reference, o.full_name, o.phone, o.email, o.player_name, o.player_number, o.payment_method, o.notes, o.source
           FROM reservations r JOIN orders o ON o.id = r.order_id WHERE r.contest_id = ? ${history ? '' : 'AND r.released_at IS NULL'} ORDER BY r.square_idx`, c.id)
       : db.all(`SELECT e.entry_name item, e.amount_cents, e.payment_status, e.created_at, e.paid_at, e.released_at, e.release_reason,
-          o.reference, o.full_name, o.phone, o.email, o.player_name, o.payment_method, o.notes, o.source
+          o.reference, o.full_name, o.phone, o.email, o.player_name, o.player_number, o.payment_method, o.notes, o.source
           FROM pickem_entries e JOIN orders o ON o.id = e.order_id WHERE e.contest_id = ? ${history ? '' : 'AND e.released_at IS NULL'} ORDER BY e.id`, c.id);
-    const head = [c.type === 'squares' ? 'Square' : 'Entry', 'Reference', 'Full name', 'Phone', 'Email', c.settings.collect.player_label, 'Method', 'Amount', 'Status', 'Reserved (UTC)', 'Paid (UTC)', 'Source', 'Notes'];
+    const head = [c.type === 'squares' ? 'Square' : 'Entry', 'Reference', 'Full name', 'Phone', 'Email', c.settings.collect.player_label, 'Player #', 'Method', 'Amount', 'Status', 'Reserved (UTC)', 'Paid (UTC)', 'Source', 'Notes'];
     if (history) head.push('Released (UTC)', 'Release reason');
     const lines = [head.map(csvCell).join(',')];
     for (const x of rows) {
-      const cells = [x.item, x.reference, x.full_name, x.phone, x.email, x.player_name, x.payment_method, (x.amount_cents / 100).toFixed(2), x.payment_status, x.created_at, x.paid_at || '', x.source, x.notes];
+      const cells = [x.item, x.reference, x.full_name, x.phone, x.email, x.player_name, x.player_number, x.payment_method, (x.amount_cents / 100).toFixed(2), x.payment_status, x.created_at, x.paid_at || '', x.source, x.notes];
       if (history) cells.push(x.released_at || '', x.release_reason || '');
       lines.push(cells.map(csvCell).join(','));
     }

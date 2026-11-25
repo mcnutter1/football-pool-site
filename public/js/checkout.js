@@ -18,17 +18,27 @@ function previewName(full) {
   return `${p[0][0].toUpperCase()}${p[0].slice(1, 16)}${p.length > 1 ? ` ${p[p.length - 1][0].toUpperCase()}.` : ''}`;
 }
 
-export function participantFields(c, { extra = '' } = {}) {
+export function participantFields(c, { extra = '', roster = [] } = {}) {
   const saved = store.get(PROFILE_KEY, {});
   const methods = c.payment.methods;
   const def = methods.includes(saved.paymentMethod) ? saved.paymentMethod : methods[0];
+  const savedPick = roster.some((p) => String(p.id) === String(saved.playerId)) ? String(saved.playerId) : '';
+  const playerField = roster.length
+    ? html`<label class="field"><span>Player you're supporting</span>
+        <select name="playerId" required data-player-select>
+          <option value="">Choose a player…</option>
+          ${roster.map((p) => html`<option value="${p.id}" ${savedPick === String(p.id) ? 'selected' : ''}>${p.label}</option>`)}
+          <option value="other">Other / not listed</option>
+        </select><span class="hint">Helps the team credit the right family.</span></label>
+      <label class="field hidden" data-player-other><span>${c.collect.player_label}</span><input name="playerName" maxlength="60" autocomplete="off"></label>`
+    : html`<label class="field"><span>${c.collect.player_label}</span>
+      <input name="playerName" required maxlength="60" value="${saved.playerName || ''}" autocomplete="off"><span class="hint">Helps the team credit the right family. Never shown publicly.</span></label>`;
   return html`
     <label class="field"><span>Full name</span>
       <input name="fullName" autocomplete="name" required maxlength="80" value="${saved.fullName || ''}" placeholder="First and last name" autofocus></label>
     ${c.collect.phone ? html`<label class="field"><span>Phone number</span>
       <input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="32" value="${saved.phone || ''}" placeholder="(610) 555-0123"></label>` : ''}
-    ${c.collect.player ? html`<label class="field"><span>${c.collect.player_label}</span>
-      <input name="playerName" required maxlength="60" value="${saved.playerName || ''}" autocomplete="off"><span class="hint">Helps the team credit the right family. Never shown publicly.</span></label>` : ''}
+    ${c.collect.player ? playerField : ''}
     ${c.collect.email !== 'off' ? html`<label class="field"><span>Email ${c.collect.email === 'optional' ? html`<span class="muted">(optional — for your receipt)</span>` : ''}</span>
       <input name="email" type="email" inputmode="email" autocomplete="email" ${c.collect.email === 'required' ? 'required' : ''} maxlength="254" value="${saved.email || ''}"></label>` : ''}
     ${extra}
@@ -49,12 +59,24 @@ export function wireParticipantForm(form) {
   const name = form.querySelector('[name=fullName]');
   const pv = form.querySelector('[data-preview-name]');
   if (name && pv) name.addEventListener('input', () => { pv.textContent = previewName(name.value); });
+  const sel = form.querySelector('[data-player-select]');
+  const other = form.querySelector('[data-player-other]');
+  if (sel && other) {
+    const sync = () => {
+      const isOther = sel.value === 'other';
+      other.classList.toggle('hidden', !isOther);
+      other.querySelector('input').required = isOther;
+    };
+    sel.addEventListener('change', () => { sync(); if (sel.value === 'other') other.querySelector('input').focus(); });
+    sync();
+  }
 }
 
 export function readParticipant(form) {
   const o = formToObject(form);
-  const out = { fullName: o.fullName, phone: o.phone, playerName: o.playerName, email: o.email, paymentMethod: o.paymentMethod, confirm: form.querySelector('[name=confirm]')?.checked === true };
-  store.set(PROFILE_KEY, { fullName: o.fullName, phone: o.phone, playerName: o.playerName, email: o.email, paymentMethod: o.paymentMethod });
+  const playerId = o.playerId && o.playerId !== 'other' ? Number(o.playerId) : undefined;
+  const out = { fullName: o.fullName, phone: o.phone, playerId, playerName: playerId ? undefined : o.playerName, email: o.email, paymentMethod: o.paymentMethod, confirm: form.querySelector('[name=confirm]')?.checked === true };
+  store.set(PROFILE_KEY, { fullName: o.fullName, phone: o.phone, playerId: playerId || null, playerName: o.playerName, email: o.email, paymentMethod: o.paymentMethod });
   return out;
 }
 
