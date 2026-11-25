@@ -226,3 +226,33 @@ test('pages render for apex, tenant subdomain and contest', async () => {
   assert.equal(c.status, 200);
   assert.equal((await request(app).get('/nope').set('Host', `${T}.localhost`)).status, 404);
 });
+
+test('signup requires email confirmation when enabled; confirming signs in; password reset works', async () => {
+  const { config } = await import('../server/config.js');
+  config.requireEmailVerification = true;
+  try {
+    const a = request.agent(app);
+    const s = await a.post('/api/auth/signup').send({ name: 'New Coach', email: 'verify@example.com', password: 'longenough-1', orgName: 'Verify Team', slug: 'verifyteam' });
+    assert.equal(s.status, 201);
+    assert.equal(s.body.verify, true);
+    assert.equal((await a.get('/api/auth/me')).body.user, null, 'no session before confirming');
+    const l = await a.post('/api/auth/login').send({ email: 'verify@example.com', password: 'longenough-1' });
+    assert.equal(l.status, 403);
+    assert.equal(l.body.unverified, true);
+    const mail = db.get("SELECT body_text FROM email_outbox WHERE to_email = 'verify@example.com' ORDER BY id DESC LIMIT 1").body_text;
+    const token = /verify\?token=([\w-]+)/.exec(mail)[1];
+    const v = await a.post('/api/auth/verify').send({ token });
+    assert.equal(v.status, 200);
+    assert.equal(v.body.slug, 'verifyteam');
+    assert.equal((await a.get('/api/auth/me')).body.user.email, 'verify@example.com');
+
+    await request(app).post('/api/auth/forgot').send({ email: 'verify@example.com' });
+    const resetMail = db.get("SELECT body_text FROM email_outbox WHERE to_email = 'verify@example.com' AND subject LIKE '%Reset%' ORDER BY id DESC LIMIT 1").body_text;
+    const rt = /reset\?token=([\w-]+)/.exec(resetMail)[1];
+    assert.equal((await request(app).post('/api/auth/reset').send({ token: rt, password: 'brand-new-pass-2' })).status, 200);
+    assert.equal((await request(app).post('/api/auth/login').send({ email: 'verify@example.com', password: 'brand-new-pass-2' })).status, 200);
+    assert.equal((await request(app).post('/api/auth/reset').send({ token: rt, password: 'another-pass-3' })).status, 400, 'reset links are single-use');
+  } finally {
+    config.requireEmailVerification = false;
+  }
+});

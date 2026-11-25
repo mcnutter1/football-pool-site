@@ -442,6 +442,13 @@ p { margin: 0 0 .8em; }
 
 /* ---------- Admin ---------- */
 .admin-page { background: #f1f5f9; }
+.site-switch-btn { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .22); color: inherit; border-radius: 10px; min-height: 36px; padding: .3rem .7rem; font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.site-switch-btn:hover { background: rgba(255, 255, 255, .18); }
+.site-menu { left: 0; right: auto; min-width: 260px; max-height: 70vh; overflow: auto; }
+.site-menu a small { display: block; color: var(--muted); font-weight: 500; font-size: .75rem; }
+.site-menu a.current { background: var(--surface-2); }
+@media (max-width: 959px) { .site-menu { left: auto; right: 0; } }
+@media (min-width: 960px) { .admin-side .site-switch { margin: -.3rem 0 .6rem; } .site-switch-btn { width: 100%; text-align: left; } }
 @media (max-width: 959px) { .hide-mobile { display: none; } }
 .admin { display: grid; grid-template-columns: 1fr; min-height: 100vh; }
 .admin-side { background: var(--dark); color: var(--dark-ink); padding: .75rem 1rem; display: flex; align-items: center; gap: .75rem; position: sticky; top: 0; z-index: 50; border-bottom: 4px solid var(--brand); }

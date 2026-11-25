@@ -104,6 +104,10 @@ export function authRoutes(db) {
       db.run("INSERT INTO audit_log(tenant_id, actor, action) VALUES (?, ?, 'tenant_created')", t.id, email);
       return { user: db.get('SELECT * FROM users WHERE id = ?', u.id), tenant: t };
     });
+    if (config.requireEmailVerification) {
+      await sendVerification(db, user);
+      return res.status(201).json({ verify: true, email: user.email, slug: tenant.slug });
+    }
     sendVerification(db, user).catch(() => {});
     const csrf = createSession(db, res, user, req);
     req.user = { ...user, isPlatformAdmin: config.platformAdmins.includes(email) };
@@ -126,7 +130,7 @@ export function authRoutes(db) {
     }
     if (config.requireEmailVerification && !user.email_verified_at) {
       sendVerification(db, user).catch(() => {});
-      throw new HttpError(403, 'Please confirm your email first — we just sent a new link.');
+      throw new HttpError(403, 'Please confirm your email first — we just sent you a new confirmation link.', { unverified: true });
     }
     const csrf = createSession(db, res, user, req);
     req.user = { id: user.id, email: user.email, name: user.name, emailVerified: Boolean(user.email_verified_at), isPlatformAdmin: Boolean(user.is_platform_admin) || config.platformAdmins.includes(user.email.toLowerCase()) };
@@ -168,11 +172,24 @@ export function authRoutes(db) {
   });
 
   r.post('/verify', limiter, (req, res) => {
-    db.tx(() => {
+    const userId = db.tx(() => {
       const t = consumeToken(db, req.body?.token, 'verify_email');
-      db.run('UPDATE users SET email_verified_at = ? WHERE id = ?', nowIso(), t.user_id);
+      db.run('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?', nowIso(), t.user_id);
+      return t.user_id;
     });
-    res.json({ ok: true });
+    // Confirming the email proves ownership, so sign the user straight in.
+    const user = db.get('SELECT * FROM users WHERE id = ?', userId);
+    const csrf = createSession(db, res, user, req);
+    req.user = { id: user.id, email: user.email, name: user.name, emailVerified: true, isPlatformAdmin: Boolean(user.is_platform_admin) || config.platformAdmins.includes(user.email.toLowerCase()) };
+    const first = db.get('SELECT t.slug FROM memberships m JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = ? ORDER BY m.created_at LIMIT 1', user.id);
+    res.json({ ...meBody(req, csrf), slug: first?.slug || null, redirect: first ? tenantUrl(first.slug, '/admin?welcome=1') : null });
+  });
+
+  r.post('/resend-confirmation', limiter, async (req, res) => {
+    const email = v.email(req.body?.email);
+    const user = db.get('SELECT * FROM users WHERE email = ?', email);
+    if (user && !user.email_verified_at) await sendVerification(db, user);
+    res.json({ ok: true, message: 'If that account still needs confirming, a new link is on its way.' });
   });
 
   r.get('/invite', (req, res) => {

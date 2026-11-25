@@ -17,6 +17,7 @@ function layout() {
   app.innerHTML = String(html`<div class="admin">
     <aside class="admin-side">
       <a class="brand" href="${ROOT}" data-link>${logo ? html`<img src="${logo}" alt="">` : ''}<span style="min-width:0"><b>${t.name}</b><small>Pool admin</small></span></a>
+      <div class="site-switch user-menu"><button class="site-switch-btn" data-action="sites" aria-haspopup="true" aria-expanded="false" title="Switch team site">⇄<span class="hide-mobile"> Switch team</span></button></div>
       <nav class="admin-nav" aria-label="Admin">
         ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
         <a href="${ROOT}/account" data-link data-nav="/account"><span class="ico">👤</span>Account</a>
@@ -34,6 +35,19 @@ function layout() {
   </div>`);
 }
 
+function sitesMenu(btn) {
+  const existing = document.querySelector('.menu');
+  if (existing) { existing.remove(); return; }
+  const m = document.createElement('div');
+  m.className = 'menu site-menu';
+  m.innerHTML = String(html`<div class="who">Your team sites</div>
+    ${ctx.me.tenants.map((t) => html`<a href="${t.adminUrl}" class="${t.slug === T ? 'current' : ''}">${t.slug === T ? '✓ ' : ''}${t.name}<small>${t.slug}.${boot.baseDomain} · ${t.role}</small></a>`)}
+    <hr><a href="${boot.apex}login?choose=1">＋ Create another team site</a>`);
+  btn.parentElement.appendChild(m);
+  btn.setAttribute('aria-expanded', 'true');
+  setTimeout(() => document.addEventListener('click', function close(e) { if (!m.contains(e.target) && !btn.contains(e.target)) { m.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', close); } }), 0);
+}
+
 function userMenu(btn) {
   const existing = document.querySelector('.menu');
   if (existing) { existing.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
@@ -41,7 +55,6 @@ function userMenu(btn) {
   m.className = 'menu';
   m.style.cssText = window.innerWidth >= 960 ? 'left:0;right:auto;bottom:calc(100% + 8px);top:auto' : '';
   m.innerHTML = String(html`<div class="who">${ctx.me.user.name}<br>${ctx.me.user.email}</div><hr>
-    ${ctx.me.tenants.length > 1 ? ctx.me.tenants.filter((t) => t.slug !== T).map((t) => html`<a href="${t.adminUrl}">Switch to ${t.name}</a>`) : ''}
     <a href="${ROOT}/account" data-link>Account & password</a>
     <a href="${boot.base || '/'}" target="_blank" rel="noopener">View public site ↗</a>
     ${ctx.me.user.isPlatformAdmin ? html`<a href="${boot.apex}platform">Platform admin</a>` : ''}
@@ -285,6 +298,7 @@ async function init() {
     navigate(a.getAttribute('href'));
   });
   on(document, 'click', '[data-action=menu]', (_e, b) => userMenu(b));
+  on(document, 'click', '[data-action=sites]', (_e, b) => sitesMenu(b));
   on(document, 'click', '[data-action=logout]', async () => { await api('/auth/logout', { method: 'POST' }); location.assign(`${boot.base}/login`); });
   on(document, 'click', '[data-copy]', async (_e, b) => { await navigator.clipboard?.writeText(b.dataset.copy); toast('Copied!', 'ok'); });
   window.addEventListener('popstate', route);

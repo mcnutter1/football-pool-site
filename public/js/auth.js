@@ -71,9 +71,23 @@ function chooser(me) {
   });
 }
 
+function checkEmail(email, site) {
+  page(html`<div class="center"><div style="font-size:3rem">📧</div><h1>Check your email</h1>
+    <p>We sent a confirmation link to <b>${email}</b>.${site ? html` Click it to activate <b>${site}</b> and sign in.` : ' Click it to finish signing in.'}</p>
+    <p class="small muted">The link expires in 3 days. Check spam if you don't see it in a minute.</p>
+    <p><button class="btn" data-resend>Resend confirmation email</button></p>
+    <p class="auth-alt"><a href="${base}/login">Back to sign in</a></p></div>`);
+  app.querySelector('[data-resend]').addEventListener('click', async (e) => {
+    e.target.classList.add('is-busy');
+    try { await api('/auth/resend-confirmation', { method: 'POST', body: { email } }); toast('Sent — check your inbox', 'ok'); } catch (err) { toast(err.message, 'err'); }
+    e.target.classList.remove('is-busy');
+  });
+}
+
 async function login() {
   const me = await loadMe();
   if (me.user && q.get('logout')) await api('/auth/logout', { method: 'POST' }).catch(() => {});
+  else if (me.user && q.get('choose')) return chooser(me);
   else if (me.user) return afterLogin(me);
   page(html`<h1>Organizer sign in</h1>
     <form novalidate>
@@ -85,8 +99,13 @@ async function login() {
     <p class="auth-alt"><a href="${base}/forgot">Forgot password?</a></p>
     <p class="auth-alt">New here? <a href="${boot.apex}signup">Create a team site</a></p>`);
   bindForm(async (f) => {
-    const me2 = await api('/auth/login', { method: 'POST', body: { email: f.email.value, password: f.password.value } });
-    afterLogin(me2);
+    try {
+      const me2 = await api('/auth/login', { method: 'POST', body: { email: f.email.value, password: f.password.value } });
+      afterLogin(me2);
+    } catch (err) {
+      if (err.data?.unverified) return checkEmail(f.email.value);
+      throw err;
+    }
   });
 }
 
@@ -111,6 +130,7 @@ async function signup() {
     <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>`, true);
   const form = bindForm(async (f) => {
     const r = await api('/auth/signup', { method: 'POST', body: { orgName: f.orgName.value, slug: f.slug.value.toLowerCase(), tagline: f.tagline.value, name: f.name.value, email: f.email.value, password: f.password.value } });
+    if (r.verify) return checkEmail(r.email, `${r.slug}.${domain}`);
     setCsrf(r.csrf);
     await goToNewSite(r.slug, r.redirect);
   });
@@ -162,10 +182,12 @@ function reset() {
 async function verify() {
   page(html`<h1>Confirming…</h1><div class="spinner" style="margin:1rem auto"></div>`);
   try {
-    await api('/auth/verify', { method: 'POST', body: { token: q.get('token') } });
+    const r = await api('/auth/verify', { method: 'POST', body: { token: q.get('token') } });
+    setCsrf(r.csrf);
+    if (r.slug) return goToNewSite(r.slug, r.redirect);
     page(html`<h1>Email confirmed ✓</h1><p class="center"><a class="btn btn-primary" href="/login">Continue</a></p>`);
   } catch (err) {
-    page(html`<h1>Hmm…</h1><p class="notice danger">${err.message}</p><p class="center"><a class="btn" href="/login">Sign in</a></p>`);
+    page(html`<h1>Hmm…</h1><p class="notice danger">${err.message}</p><p class="center">Already confirmed? <a class="btn" href="/login">Sign in</a></p>`);
   }
 }
 
