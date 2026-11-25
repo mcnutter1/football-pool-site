@@ -44,10 +44,14 @@ sudo -u teampoolhub bash -c 'set -a; . /etc/teampoolhub/teampoolhub.env; cd /opt
 ```
 (`reset-password`, `list-tenants`, `outbox` are also available.)
 
-### Wildcard subdomains
-Until `*.teampoolhub.com` exists, tenants are served at `https://teampoolhub.com/<team>/<pool>`. To switch to `https://<team>.teampoolhub.com/<pool>`:
-1. Route53: add `A *.teampoolhub.com → <server IP>`.
-2. On the server: `sudo AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… bash /opt/teampoolhub/app/deploy/enable-wildcard.sh` (DNS-01 via certbot-dns-route53; IAM: `route53:ListHostedZones`, `route53:GetChange`, `route53:ChangeResourceRecordSets`). Old path URLs redirect automatically.
+### Subdomains & TLS
+Every team lives at `https://<team>.teampoolhub.com/<pool>` (path URLs like `teampoolhub.com/<team>/…` redirect there). Wildcard DNS (`*.teampoolhub.com`) points at the server, and each team subdomain gets its own Let's Encrypt certificate automatically:
+- The app queues a request in `/var/lib/teampoolhub/cert-requests/` when a team is created (and for all teams on startup).
+- `teampoolhub-certs.path` triggers `/usr/local/sbin/teampoolhub-cert-sync` (root), which issues the cert via HTTP-01, writes an Apache vhost (`tph-<team>.conf`) and marks the site ready (~10 s). Sign-up waits for this before redirecting.
+- Failures are retried every 30 min (`teampoolhub-certs-retry.timer`); issuance is capped at 25/day to stay under Let's Encrypt limits. Certbot renews everything automatically.
+
+Optional upgrade to a single wildcard cert (no per-team issuance): give the server Route53 access and run
+`sudo AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… bash /opt/teampoolhub/app/deploy/enable-wildcard.sh` (IAM: `route53:ListHostedZones`, `route53:GetChange`, `route53:ChangeResourceRecordSets`). The cert job then skips per-team issuance automatically.
 
 ### Email (AWS SES)
 Set `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL` in `/etc/teampoolhub/teampoolhub.env` and `sudo systemctl restart teampoolhub`. Until then emails are logged to the `email_outbox` table and invite links are shown in the admin for manual sharing.

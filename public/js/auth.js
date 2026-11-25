@@ -17,6 +17,18 @@ function page(inner, wide = false) {
 
 const safeNext = (n) => (n && /^\/(?!\/)/.test(n) ? n : null);
 
+// New team subdomains get their own TLS certificate within seconds; wait for it before redirecting.
+async function goToNewSite(slug, url) {
+  page(html`<h1>Setting up your site</h1><p class="center muted">Securing <b>${slug}.${domain}</b> with HTTPS…</p><div class="spinner" style="margin:1.5rem auto"></div>`);
+  for (let i = 0; i < 45; i++) {
+    const r = await api(`/auth/site-ready?slug=${encodeURIComponent(slug)}`).catch(() => null);
+    if (r?.ready) return location.assign(url);
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  page(html`<h1>Almost there</h1><p class="center">Your site is created. HTTPS for <b>${slug}.${domain}</b> is still being set up — try this link in a minute:</p>
+    <p class="center"><a class="btn btn-primary" href="${url}">Open my site</a></p>`);
+}
+
 function bindForm(onSubmit) {
   const form = app.querySelector('form');
   form.addEventListener('submit', async (e) => {
@@ -55,7 +67,7 @@ function chooser(me) {
     ${me.user?.isPlatformAdmin ? html`<p class="auth-alt"><a href="/platform">Platform admin →</a></p>` : ''}`);
   bindForm(async (f) => {
     const r = await api('/auth/tenants', { method: 'POST', body: { name: f.name.value, slug: f.slug.value.toLowerCase() } });
-    location.assign(r.adminUrl);
+    await goToNewSite(r.slug, r.adminUrl);
   });
 }
 
@@ -100,7 +112,7 @@ async function signup() {
   const form = bindForm(async (f) => {
     const r = await api('/auth/signup', { method: 'POST', body: { orgName: f.orgName.value, slug: f.slug.value.toLowerCase(), tagline: f.tagline.value, name: f.name.value, email: f.email.value, password: f.password.value } });
     setCsrf(r.csrf);
-    location.assign(r.redirect);
+    await goToNewSite(r.slug, r.redirect);
   });
   let touched = false;
   let timer;

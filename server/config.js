@@ -20,6 +20,7 @@ export const config = {
   sessionDays: 30,
   platformAdmins: (env.PLATFORM_ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   requireEmailVerification: bool(env.REQUIRE_EMAIL_VERIFICATION, false),
+  certAutomation: bool(env.CERT_AUTOMATION, false),
   ses: {
     region: env.AWS_REGION || '',
     from: env.SES_FROM_EMAIL || '',

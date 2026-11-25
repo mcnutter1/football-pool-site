@@ -3,6 +3,7 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { startPoller } from './lib/games.js';
 import { startSimTicker } from './lib/sim.js';
+import { requestAllCerts } from './lib/certs.js';
 
 const db = openDb();
 const app = createApp(db);
@@ -14,6 +15,7 @@ server.keepAliveTimeout = 65_000;
 
 if (config.enablePoller) startPoller(db);
 startSimTicker(db);
+requestAllCerts(db);
 
 // Purge expired sessions/tokens hourly.
 setInterval(() => {

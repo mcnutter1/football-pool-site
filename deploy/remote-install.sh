@@ -47,8 +47,7 @@ PORT=$PORT
 HOST=127.0.0.1
 BASE_DOMAIN=$DOMAIN
 PUBLIC_SCHEME=https
-# Flip to true after the wildcard DNS record + wildcard cert exist (deploy/enable-wildcard.sh does this).
-WILDCARD_SUBDOMAINS=false
+WILDCARD_SUBDOMAINS=true
 COOKIE_DOMAIN=.$DOMAIN
 DATA_DIR=$DATA
 PLATFORM_ADMIN_EMAILS=
@@ -56,6 +55,7 @@ LIVE_POLL_SECONDS=20
 # Apache here is mpm_prefork (150 workers shared with other sites): each live SSE stream pins one
 # worker, so keep this small. Viewers beyond the cap transparently poll every few seconds instead.
 SSE_MAX=20
+CERT_AUTOMATION=true
 # AWS SES (fill in to enable real email)
 AWS_REGION=
 AWS_ACCESS_KEY_ID=
@@ -69,6 +69,28 @@ EOF
 
 has_wildcard_cert() {
   [[ -f $CERT/fullchain.pem ]] && openssl x509 -in "$CERT/fullchain.pem" -noout -text | grep -q "DNS:\*\.$DOMAIN"
+}
+
+# Upsert KEY=VALUE in the env file without touching other settings.
+set_env() {
+  if grep -q "^$1=" "$ENVF"; then sed -i "s|^$1=.*|$1=$2|" "$ENVF"; else echo "$1=$2" >> "$ENVF"; fi
+}
+
+# Proxy rules shared by the apex vhost and every per-team vhost written by cert-sync.sh.
+write_proxy_include() {
+  cat > /etc/apache2/teampoolhub-proxy.inc <<EOF
+# Managed by TeamPoolHub deploy.
+ProxyPreserveHost On
+ProxyRequests Off
+RequestHeader set X-Forwarded-Proto "https"
+SetEnvIf Request_URI "/events\$" no-gzip=1
+ProxyPassMatch "^/api/t/([a-z0-9-]+)/c/([a-z0-9-]+)/events\$" "http://127.0.0.1:$PORT/api/t/\$1/c/\$2/events" flushpackets=on timeout=600
+ProxyPass / http://127.0.0.1:$PORT/ timeout=60 retry=0
+ProxyPassReverse / http://127.0.0.1:$PORT/
+LimitRequestBody 5242880
+ErrorLog \${APACHE_LOG_DIR}/teampoolhub_error.log
+CustomLog \${APACHE_LOG_DIR}/teampoolhub_access.log combined
+EOF
 }
 
 write_vhost() {
@@ -109,19 +131,7 @@ EOF
     SSLCertificateFile $CERT/fullchain.pem
     SSLCertificateKeyFile $CERT/privkey.pem
     Include /etc/letsencrypt/options-ssl-apache.conf
-
-    ProxyPreserveHost On
-    ProxyRequests Off
-    RequestHeader set X-Forwarded-Proto "https"
-    # Server-Sent Events: stream immediately, never compress.
-    SetEnvIf Request_URI "/events\$" no-gzip=1
-    ProxyPassMatch "^/api/t/([a-z0-9-]+)/c/([a-z0-9-]+)/events\$" "http://127.0.0.1:$PORT/api/t/\$1/c/\$2/events" flushpackets=on timeout=600
-    ProxyPass / http://127.0.0.1:$PORT/ timeout=60 retry=0
-    ProxyPassReverse / http://127.0.0.1:$PORT/
-    LimitRequestBody 5242880
-
-    ErrorLog \${APACHE_LOG_DIR}/teampoolhub_error.log
-    CustomLog \${APACHE_LOG_DIR}/teampoolhub_access.log combined
+    Include /etc/apache2/teampoolhub-proxy.inc
 </VirtualHost>
 </IfModule>
 EOF
@@ -137,18 +147,26 @@ EOF
 provision() {
   install_node
   id teampoolhub >/dev/null 2>&1 || { log "creating system user teampoolhub"; useradd --system --home "$DATA" --shell /usr/sbin/nologin teampoolhub; }
-  install -d -m 0750 -o teampoolhub -g teampoolhub "$DATA" "$DATA/uploads" "$DATA/backups"
+  install -d -m 0750 -o teampoolhub -g teampoolhub "$DATA" "$DATA/uploads" "$DATA/backups" "$DATA/cert-requests" "$DATA/cert-ready" "$DATA/cert-failed"
   install -d -m 0755 /opt/teampoolhub "$WEBROOT"
   write_env
+  # Subdomains are the standard URL; every team host gets TLS via wildcard or automatic per-host certs.
+  set_env WILDCARD_SUBDOMAINS true
+  set_env CERT_AUTOMATION true
   install -m 0644 "$SRC/deploy/teampoolhub.service" /etc/systemd/system/teampoolhub.service
   install -m 0644 "$SRC/deploy/teampoolhub-backup.service" /etc/systemd/system/teampoolhub-backup.service
   install -m 0644 "$SRC/deploy/teampoolhub-backup.timer" /etc/systemd/system/teampoolhub-backup.timer
+  install -m 0755 "$SRC/deploy/cert-sync.sh" /usr/local/sbin/teampoolhub-cert-sync
+  for u in teampoolhub-certs.service teampoolhub-certs.path teampoolhub-certs-retry.service teampoolhub-certs-retry.timer; do
+    install -m 0644 "$SRC/deploy/$u" "/etc/systemd/system/$u"
+  done
   systemctl daemon-reload
-  systemctl enable -q teampoolhub teampoolhub-backup.timer
-  systemctl start teampoolhub-backup.timer
+  systemctl enable -q teampoolhub teampoolhub-backup.timer teampoolhub-certs.path teampoolhub-certs-retry.timer
+  systemctl start teampoolhub-backup.timer teampoolhub-certs.path teampoolhub-certs-retry.timer
 
   log "enabling Apache modules"
   a2enmod -q proxy proxy_http headers rewrite ssl >/dev/null
+  write_proxy_include
 
   if [[ ! -f $CERT/fullchain.pem ]]; then
     write_vhost 0

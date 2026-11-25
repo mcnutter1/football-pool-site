@@ -1,0 +1,6 @@
+[Unit]
+Description=TeamPoolHub: retry failed subdomain certificates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/teampoolhub-cert-sync --retry

@@ -1,0 +1,6 @@
+[Unit]
+Description=TeamPoolHub: issue certificates for new team subdomains
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/teampoolhub-cert-sync

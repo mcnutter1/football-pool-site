@@ -4,6 +4,7 @@ import { apexUrl, config, tenantUrl } from '../config.js';
 import { createSession, destroySession, hashPassword, requireAuth, requireCsrf, verifyPassword } from '../lib/auth.js';
 import { sendMail } from '../lib/mailer.js';
 import { DEFAULT_BRANDING } from '../lib/tenants.js';
+import { requestCert, siteReady } from '../lib/certs.js';
 import { badRequest, conflict, nowIso, randomToken, RESERVED_SLUGS, sha256, unauthorized, v, HttpError } from '../lib/util.js';
 
 let dummyHash = null;
@@ -54,6 +55,7 @@ export function createTenant(db, { slug, name, tagline = '', ownerId, branding =
   if (db.get('SELECT 1 FROM tenants WHERE slug = ?', slug)) throw conflict('That site address is taken — try another');
   const t = db.run('INSERT INTO tenants(slug, name, tagline, branding) VALUES (?,?,?,?)', slug, name, tagline, JSON.stringify({ ...DEFAULT_BRANDING, ...branding }));
   if (ownerId) db.run("INSERT INTO memberships(user_id, tenant_id, role) VALUES (?,?,'owner')", ownerId, t.id);
+  requestCert(slug);
   return db.get('SELECT * FROM tenants WHERE id = ?', t.id);
 }
 
@@ -80,6 +82,13 @@ export function authRoutes(db) {
     res.json({ slug: s, available: ok });
   });
 
+  r.get('/site-ready', (req, res) => {
+    const s = String(req.query.slug || '').toLowerCase();
+    if (!db.get('SELECT 1 FROM tenants WHERE slug = ?', s)) return res.json({ ready: false });
+    requestCert(s);
+    res.set('Cache-Control', 'no-store').json({ ready: siteReady(s), url: tenantUrl(s, '/') });
+  });
+
   r.post('/signup', limiter, async (req, res) => {
     const b = req.body || {};
     const name = v.str(b.name, 'Your name', { min: 2, max: 80, required: true });
@@ -98,7 +107,7 @@ export function authRoutes(db) {
     sendVerification(db, user).catch(() => {});
     const csrf = createSession(db, res, user, req);
     req.user = { ...user, isPlatformAdmin: config.platformAdmins.includes(email) };
-    res.status(201).json({ ...meBody(req, csrf), redirect: tenantUrl(tenant.slug, '/admin?welcome=1') });
+    res.status(201).json({ ...meBody(req, csrf), slug: tenant.slug, redirect: tenantUrl(tenant.slug, '/admin?welcome=1') });
   });
 
   r.post('/login', limiter, async (req, res) => {
