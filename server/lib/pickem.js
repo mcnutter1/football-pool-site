@@ -70,7 +70,8 @@ export function computePickem(settings, games, entries) {
   return { rows, allFinal, tbGameId: tbGame?.id ?? null, tbActual, pot: { gross, prizePool, placeAmounts, raised: Math.max(0, gross - prizePool), price: settings.price_cents } };
 }
 
-export function syncPickemResults(db, contest, computed) {
+export function syncPickemResults(db, contest, computed, games = []) {
+  const vstatus = !contest.is_demo && games.some((g) => g.provider === 'espn') ? 'pending' : 'manual';
   if (!computed.allFinal || (contest.status === 'final' && contest.finalized_at)) return false;
   let changed = false;
   computed.rows.filter((r) => r.payout > 0).forEach((r, i) => {
@@ -78,10 +79,11 @@ export function syncPickemResults(db, contest, computed) {
     const data = JSON.stringify({ rank: r.rank, score: r.score, entryId: r.id, tbDiff: r.tbDiff });
     const existing = db.get('SELECT data FROM results WHERE contest_id=? AND period_key=?', contest.id, key);
     if (existing?.data === data) return;
-    db.run(`INSERT INTO results(contest_id, period_key, label, data, amount_cents, winner_order_id, winner_name, updated_at)
-      VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(contest_id, period_key) DO UPDATE SET data=excluded.data, amount_cents=excluded.amount_cents,
-      winner_order_id=excluded.winner_order_id, winner_name=excluded.winner_name, updated_at=excluded.updated_at`,
-    contest.id, key, `Rank ${r.rank}`, data, r.payout, r.order_id, `${r.display_name} — ${r.entry_name}`, nowIso());
+    db.run(`INSERT INTO results(contest_id, period_key, label, data, amount_cents, winner_order_id, winner_name, updated_at, verify_status, verified_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(contest_id, period_key) DO UPDATE SET data=excluded.data, amount_cents=excluded.amount_cents,
+      winner_order_id=excluded.winner_order_id, winner_name=excluded.winner_name, updated_at=excluded.updated_at,
+      verify_status=excluded.verify_status, verified_at=excluded.verified_at, verify_attempts=0`,
+    contest.id, key, `Rank ${r.rank}`, data, r.payout, r.order_id, `${r.display_name} — ${r.entry_name}`, nowIso(), vstatus, vstatus === 'manual' ? nowIso() : null);
     changed = true;
   });
   return changed;

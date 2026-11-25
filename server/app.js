@@ -6,6 +6,7 @@ import { config, ROOT, tenantUrl } from './config.js';
 import { deviceMiddleware, sessionMiddleware } from './lib/auth.js';
 import { getContest } from './lib/contests.js';
 import { stats as sseStats } from './lib/events.js';
+import { feedHealth } from './lib/espn.js';
 import { serveMedia } from './lib/uploads.js';
 import { brandingOf } from './lib/tenants.js';
 import { HttpError, RESERVED_SLUGS } from './lib/util.js';
@@ -87,7 +88,7 @@ export function createApp(db) {
   api.use(deviceMiddleware);
   api.get('/health', (_req, res) => {
     db.get('SELECT 1');
-    res.json({ ok: true, version: config.version, sse: sseStats() });
+    res.json({ ok: true, version: config.version, sse: sseStats(), feed: feedHealth() });
   });
   api.use('/auth', authRoutes(db));
   api.use('/admin', adminRoutes(db));

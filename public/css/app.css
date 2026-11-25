@@ -704,3 +704,16 @@ p { margin: 0 0 .8em; }
 }
 .print-only { display: none; }
 .print-mode .tabs, .print-mode .checkout-bar, .print-mode .board-tools { display: none; }
+
+/* Score verification + per-game numbers */
+.p-verify { font-size: .68rem; font-weight: 700; margin-top: .2rem; letter-spacing: .01em; }
+.p-verify.v-verified, .p-verify.v-manual { color: var(--ok, #15803d); }
+.p-verify.v-pending { color: var(--muted, #6b7280); }
+.p-verify.v-mismatch { color: #b45309; }
+.num-switch { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: 0 0 .6rem; }
+.num-switch button { border: 1.5px solid var(--line, #d1d5db); background: var(--card, #fff); color: inherit; border-radius: 999px; padding: .35rem .7rem; font: inherit; font-size: .82rem; font-weight: 600; min-height: 36px; cursor: pointer; }
+.num-switch button.on { background: var(--brand, #b91c1c); border-color: var(--brand, #b91c1c); color: var(--brand-ink, #fff); }
+.audit-table td, .audit-table th { white-space: nowrap; }
+.audit-table .v-mismatch { color: #b45309; font-weight: 700; }
+.audit-table .v-pending { color: var(--muted, #6b7280); }
+.audit-table .v-verified, .audit-table .v-manual { color: var(--ok, #15803d); font-weight: 700; }

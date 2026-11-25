@@ -61,10 +61,13 @@ export function afterGameChange(db, contestId, { publishAlways = true } = {}) {
       winners = computed.periods.filter((p) => p.winner).map((p) => ({ label: p.label, amount: p.amount, ...p.winner }));
     } else {
       const computed = computePickem(contest.settings, games, loadEntries(db, contestId));
-      changed = syncPickemResults(db, contest, computed);
+      changed = syncPickemResults(db, contest, computed, games);
       finalize = computed.allFinal && !contest.finalized_at;
       winners = computed.rows.filter((r) => r.payout > 0).map((r) => ({ label: `Rank ${r.rank}`, amount: r.payout, name: r.display_name, email: r.email }));
     }
+    // Winners are only final once every recorded result has been independently verified (or entered manually).
+    const unverified = db.get("SELECT COUNT(*) n FROM results WHERE contest_id = ? AND verify_status IN ('pending','mismatch')", contestId).n;
+    if (unverified) finalize = false;
     if (finalize) {
       db.run("UPDATE contests SET status = 'final', finalized_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), contestId);
       audit(db, { tenantId: contest.tenant_id, contestId, actor: 'system', action: 'contest_finalized', details: { winners: winners.map(({ email, ...w }) => w) } });

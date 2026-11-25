@@ -22,6 +22,12 @@ export function axisCells(perm, grid) {
   return Array.from({ length: grid }, (_, i) => perm.slice(i * per, i * per + per));
 }
 
+/** Numbers for a game: per-game draws when the board uses new numbers each game, else the shared draw. */
+export function digitsFor(d, gameId) {
+  if (d?.games) return d.games[gameId] || null;
+  return d?.top && d?.left ? { top: d.top, left: d.left } : null;
+}
+
 export function cellForDigit(perm, grid, digit) {
   return Math.floor(perm.indexOf(digit) / (10 / grid));
 }
@@ -96,13 +102,15 @@ export function computeSquares(settings, gamesIn, reservations) {
   const byIdx = new Map(reservations.map((r) => [r.square_idx, r]));
   const pot = potInfo(settings, reservations.length, games.length);
   const d = settings.digits || {};
-  const hasDigits = Boolean(d.published_at && d.top && d.left);
+  const hasDigits = Boolean(d.published_at && ((d.top && d.left) || d.games));
   const topSide = settings.top_side;
   const leftSide = topSide === 'home' ? 'away' : 'home';
-  const locate = (top, left) => {
+  const locate = (top, left, game) => {
     if (!hasDigits) return null;
-    const col = cellForDigit(d.top, grid, top % 10);
-    const row = cellForDigit(d.left, grid, left % 10);
+    const dg = digitsFor(d, game?.id);
+    if (!dg) return null;
+    const col = cellForDigit(dg.top, grid, top % 10);
+    const row = cellForDigit(dg.left, grid, left % 10);
     return row * grid + col;
   };
 
@@ -120,12 +128,12 @@ export function computeSquares(settings, gamesIn, reservations) {
         label: multi ? `${gameTag(game)} · ${ps.label}` : ps.label,
         short: multi ? `G${gi + 1} ${ps.short}` : ps.short,
         periodKey: ps.key, periodLabel: ps.label, gameIndex: gi, gameId: game?.id ?? null, gameTag: game ? gameTag(game) : null,
-        complete: Boolean(game && ps.complete), amount: base + carry, base,
+        complete: Boolean(game && ps.complete), amount: base + carry, base, source: game?.provider || null,
       };
       if (!entry.complete) { periods.push(entry); continue; }
       entry.top = ps[topSide];
       entry.left = ps[leftSide];
-      entry.square = locate(entry.top, entry.left);
+      entry.square = locate(entry.top, entry.left, game);
       if (entry.square == null) { entry.pending = 'digits'; periods.push(entry); continue; }
       const r = byIdx.get(entry.square);
       const isLast = ps.key === active[active.length - 1];
@@ -146,7 +154,7 @@ export function computeSquares(settings, gamesIn, reservations) {
   const lives = games.filter((g) => g.state === 'in' || g.state === 'half').map((game) => {
     const top = topSide === 'home' ? game.homeScore : game.awayScore;
     const left = topSide === 'home' ? game.awayScore : game.homeScore;
-    const sq = locate(top, left);
+    const sq = locate(top, left, game);
     const r = sq == null ? null : byIdx.get(sq);
     return { gameId: game.id, gameTag: gameTag(game), top, left, square: sq, name: r ? r.display_name : null };
   });
@@ -164,11 +172,16 @@ export function syncSquaresResults(db, contest, computed) {
     const winnerName = p.winner?.name || null;
     const existing = db.get('SELECT data, amount_cents, winner_order_id FROM results WHERE contest_id = ? AND period_key = ?', contest.id, p.key);
     if (existing && existing.data === data && existing.amount_cents === p.amount && existing.winner_order_id === (p.winner?.orderId ?? null)) continue;
-    db.run(`INSERT INTO results(contest_id, period_key, label, data, amount_cents, winner_order_id, winner_name, updated_at)
-      VALUES (?,?,?,?,?,?,?,?)
+    // Live-feed results must be confirmed by a second source; manual/simulated scores have nothing to cross-check.
+    const vstatus = p.source === 'espn' && !contest.is_demo ? 'pending' : 'manual';
+    db.run(`INSERT INTO results(contest_id, period_key, label, data, amount_cents, winner_order_id, winner_name, updated_at, verify_status, verify_attempts, verified_at)
+      VALUES (?,?,?,?,?,?,?,?,?,0,?)
       ON CONFLICT(contest_id, period_key) DO UPDATE SET data=excluded.data, amount_cents=excluded.amount_cents,
-        winner_order_id=excluded.winner_order_id, winner_name=excluded.winner_name, updated_at=excluded.updated_at`,
-    contest.id, p.key, p.label, data, p.amount, p.winner?.orderId ?? null, winnerName, nowIso());
+        winner_order_id=excluded.winner_order_id, winner_name=excluded.winner_name, updated_at=excluded.updated_at,
+        verify_status = CASE WHEN results.data = excluded.data AND results.verify_status IN ('verified','manual') THEN results.verify_status ELSE excluded.verify_status END,
+        verify_attempts = CASE WHEN results.data = excluded.data THEN results.verify_attempts ELSE 0 END,
+        verified_at = CASE WHEN results.data = excluded.data THEN results.verified_at ELSE excluded.verified_at END`,
+    contest.id, p.key, p.label, data, p.amount, p.winner?.orderId ?? null, winnerName, nowIso(), vstatus, vstatus === 'manual' ? nowIso() : null);
     changed = true;
   }
   return changed;
@@ -199,15 +212,22 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
   }
   for (const [idx, labels] of winners) squares[idx].w = labels;
 
+  const verify = new Map(db.all('SELECT period_key, verify_status FROM results WHERE contest_id = ?', contest.id).map((r) => [r.period_key, r.verify_status]));
   const d = s.digits || {};
+  const shared = digitsFor(d, game?.id);
   return {
     squares,
     counts: { total, available: total - unpaid - paid, unpaid, paid },
-    digits: d.published_at ? { top: axisCells(d.top, s.grid), left: axisCells(d.left, s.grid), publishedAt: d.published_at } : null,
+    digits: d.published_at && shared ? { top: axisCells(shared.top, s.grid), left: axisCells(shared.left, s.grid), publishedAt: d.published_at } : null,
+    digitsMode: s.digits_mode || 'same',
+    digitsByGame: d.published_at && d.games ? games.map((g) => {
+      const dg = digitsFor(d, g.id);
+      return { gameId: g.id, top: dg ? axisCells(dg.top, s.grid) : null, left: dg ? axisCells(dg.left, s.grid) : null };
+    }) : null,
     game,
     games: games.map(({ sim, ...g }) => g),
     pot: computed.pot,
-    periods: computed.periods.map(({ winner, ...p }) => ({ ...p, winner: winner ? { name: winner.name, paid: winner.paid, mine: mine.has(winner.orderId) } : null })),
+    periods: computed.periods.map(({ winner, ...p }) => ({ ...p, verify: p.complete ? verify.get(p.key) || 'pending' : null, winner: winner ? { name: winner.name, paid: winner.paid, mine: mine.has(winner.orderId) } : null })),
     live: computed.live,
     lives: computed.lives,
     mineCount: squares.filter((q) => q.m).length,

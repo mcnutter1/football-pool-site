@@ -48,7 +48,7 @@ export async function contestPage(id) {
 
   const tabs = () => [
     ['board', isSq() ? 'Board' : 'Standings'], ['entries', `Entries (${c().stats.sold})`], ['game', isSq() ? 'Game & scores' : 'Games & scores'],
-    ['settings', 'Settings'], ['payouts', 'Winners & payouts'], ['demo', c().isDemo ? '🧪 Simulator' : 'Demo'], ['share', 'Share & print'], ['activity', 'Activity'],
+    ['settings', 'Settings'], ['payouts', 'Winners & payouts'], ['demo', c().isDemo ? '🧪 Simulator' : 'Demo'], ['share', 'Share & print'], ['audit', '✓ Score audit'], ['activity', 'Activity'],
   ];
 
   function head() {
@@ -74,9 +74,10 @@ export async function contestPage(id) {
   }
 
   function render() {
-    const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, demo: demoTab, share: shareTab, activity: activityTab }[st.tab] || boardTab;
+    const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, demo: demoTab, share: shareTab, audit: auditTab, activity: activityTab }[st.tab] || boardTab;
     setViewKeepScroll(html`${head()}<div id="tab-body">${body()}</div>`);
     if (st.tab === 'settings') updatePayoutPreview();
+    if (st.tab === 'audit' && !st.scoring) loadScoring();
     if (st.tab === 'activity' && !st.audit) api(`${API}/audit`).then((r) => { st.audit = r.log; if (st.tab === 'activity') render(); });
   }
   function setViewKeepScroll(h) { const y = window.scrollY; root.innerHTML = String(h); window.scrollTo(0, y); }
@@ -99,6 +100,13 @@ export async function contestPage(id) {
 
   function digitsCard() {
     const d = c().settings.digits;
+    if (d?.published_at && st.data.board.digitsByGame) {
+      const gs = st.data.board.games || [];
+      return html`<div class="card" style="margin-bottom:1rem"><h3 class="card-title">🎲 Numbers drawn — new numbers for each game</h3>
+        <p class="small muted">Published ${fmtDate(d.published_at)} — locked. Squares stay put; only the axis numbers change per game.</p>
+        <div class="num-switch">${gs.map((g, k) => html`<button type="button" class="${k === numGameIdx() ? 'on' : ''}" data-admin-numgame="${k}">G${k + 1} ${g.away.abbr} @ ${g.home.abbr}</button>`)}</div>
+        ${st.data.board.digitsByGame.map((x, k) => html`<div class="small" style="margin-top:.3rem"><b>G${k + 1}</b> ${c().settings.top_label}: <span class="mono">${x.top.map((t) => t.join('·')).join(' ')}</span> · ${c().settings.left_label}: <span class="mono">${x.left.map((t) => t.join('·')).join(' ')}</span></div>`)}</div>`;
+    }
     if (d?.published_at) {
       return html`<div class="card" style="margin-bottom:1rem"><h3 class="card-title">🎲 Numbers drawn</h3>
         <p class="small muted">Published ${fmtDate(d.published_at)} — locked.</p>
@@ -106,14 +114,24 @@ export async function contestPage(id) {
         <div class="small"><b>${c().settings.left_label}:</b> <span class="mono">${d.left.join(' ')}</span></div></div>`;
     }
     return html`<div class="card" style="margin-bottom:1rem"><div class="row between"><div><h3 class="card-title" style="margin:0">🎲 Numbers not drawn yet</h3>
-      <p class="small muted" style="margin:.25rem 0 0">Close entries first, then draw. Each axis gets a secure random 0–9 shuffle that can't be changed.</p></div>
+      <p class="small muted" style="margin:.25rem 0 0">Close entries first, then draw. Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
       <button class="btn btn-primary" data-action="digits">Draw numbers</button></div></div>`;
+  }
+
+  function numGameIdx() {
+    const b = st.data.board;
+    if (st.numGame != null) return st.numGame;
+    const gs = b.games || [];
+    const live = gs.findIndex((g) => g.state === 'in' || g.state === 'half');
+    if (live >= 0) return live;
+    const next = gs.findIndex((g) => g.state === 'pre');
+    return next >= 0 ? next : 0;
   }
 
   function adminGrid() {
     const b = st.data.board;
     const n = c().settings.grid;
-    const d = b.digits;
+    const d = b.digitsByGame ? b.digitsByGame[numGameIdx()] : b.digits;
     const cells = [html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${b.contest.topLabel}</div>`,
       html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${b.contest.leftLabel}</div>`];
     for (let j = 0; j < n; j++) cells.push(html`<div class="digit ${d ? '' : 'hidden-digit'}" style="grid-row:2;grid-column:${j + 3}">${d ? d.top[j].join('·') : '?'}</div>`);
@@ -266,7 +284,11 @@ export async function contestPage(id) {
           <label class="field"><span>Max squares per checkout</span><input name="max_per_order" type="number" min="1" max="100" value="${s.max_per_order}"></label>
           <label class="field"><span>Top axis team</span><select name="top_side"><option value="away" ${s.top_side === 'away' ? 'selected' : ''}>Away</option><option value="home" ${s.top_side === 'home' ? 'selected' : ''}>Home</option></select></label></div>
         <div class="grid-2"><label class="field"><span>Top axis label</span><input name="top_label" value="${s.top_label}" maxlength="32"></label>
-          <label class="field"><span>Side axis label</span><input name="left_label" value="${s.left_label}" maxlength="32"></label></div></div>
+          <label class="field"><span>Side axis label</span><input name="left_label" value="${s.left_label}" maxlength="32"></label></div>
+        ${st.data.games.length > 1 ? html`<label class="field"><span>Numbers across games</span><select name="digits_mode" ${s.digits?.published_at ? 'disabled' : ''}>
+          <option value="same" ${s.digits_mode !== 'per_game' ? 'selected' : ''}>Same numbers for every game</option>
+          <option value="per_game" ${s.digits_mode === 'per_game' ? 'selected' : ''}>New numbers for each game (squares stay put)</option></select>
+          <span class="hint">${s.digits?.published_at ? 'Locked — numbers are already drawn.' : 'Picked once, applies when you draw numbers.'}</span></label>` : ''}</div>
         <div class="card"><h3 class="card-title">Payouts</h3>
           <div class="grid-3"><label class="field"><span>Mode</span><select name="po_mode"><option value="percent" ${s.payouts.mode === 'percent' ? 'selected' : ''}>Percent of pool</option><option value="fixed" ${s.payouts.mode === 'fixed' ? 'selected' : ''}>Fixed dollar amounts</option></select></label>
             <label class="field"><span>Prize pool %</span><input name="po_pool" type="number" min="0" max="100" value="${s.payouts.pool_percent}" ${s.payouts.mode === 'fixed' ? 'disabled' : ''}></label>
@@ -317,6 +339,7 @@ export async function contestPage(id) {
       const mode = e.po_mode.value;
       const val = (k) => (mode === 'fixed' ? Math.round(Number(e[`po_${k}`].value || 0) * 100) : Number(e[`po_${k}`].value || 0));
       Object.assign(s, { grid: Number(e.grid.value), max_per_order: Number(e.max_per_order.value), top_side: e.top_side.value, top_label: e.top_label.value, left_label: e.left_label.value,
+        ...(e.digits_mode && !e.digits_mode.disabled ? { digits_mode: e.digits_mode.value } : {}),
         payouts: { mode, pool_percent: Number(e.po_pool.value), basis: e.po_basis.value, unsold: e.po_unsold.value, periods: { q1: val('q1'), q2: val('q2'), q3: val('q3'), final: val('final') } } });
     } else {
       const places = [0, 1, 2].map((i) => Number(e[`place${i}`].value || 0));
@@ -401,6 +424,42 @@ export async function contestPage(id) {
         <div class="row" style="margin-top:.5rem"><button class="btn btn-sm" data-copy="${msg}">Copy message</button><a class="btn btn-sm" href="sms:?&body=${encodeURIComponent(msg)}">Send as text</a></div></div>`;
   }
 
+  async function loadScoring() {
+    try { st.scoring = await api(`${API}/scoring-audit`); } catch (err) { st.scoring = { error: err.message }; }
+    if (st.tab === 'audit') render();
+  }
+
+  function auditTab() {
+    const a = st.scoring;
+    if (!a) return html`<div class="card"><p class="muted">Loading score audit…</p></div>`;
+    if (a.error) return html`<div class="card"><p class="error-text">${a.error}</p></div>`;
+    const LBL = { verified: '✓ Verified', manual: '✓ Approved', pending: '⏳ Verifying', mismatch: '⚠ Mismatch' };
+    const f = a.feed || {};
+    const backoff = Object.entries(f.backoff || {}).filter(([, v]) => v.failures);
+    const needs = a.results.filter((r) => r.verify.status === 'mismatch');
+    return html`<div class="stack">
+      <div class="card"><div class="row between"><div><h3 class="card-title" style="margin:0">Score verification</h3>
+        <p class="small muted" style="margin:.25rem 0 0">Every quarter result is re-checked against a second, independent ESPN data source before winners are final. If the sources disagree, the pool won't finalize until they agree or you approve it.</p></div>
+        <button class="btn btn-primary" data-action="reverify">Re-check now</button></div>
+        <div class="small muted" style="margin-top:.6rem">Live feed: ${f.requests || 0} requests · ${f.failures || 0} failed · ${f.rateLimited || 0} rate-limited · ${f.mirrorUsed || 0} served by backup host · ${f.staleServed || 0} served from cache${backoff.length ? html` · <b>backing off:</b> ${backoff.map(([h, v]) => `${h} (${v.retryInSec}s)`).join(', ')}` : ''}</div></div>
+      ${needs.length ? html`<p class="notice warn">⚠ ${needs.length} result(s) need review. Compare against the official box score, then approve.</p>` : ''}
+      <div class="card" style="overflow-x:auto"><h3 class="card-title">Results audit</h3>
+        ${a.results.length ? html`<table class="table audit-table small"><thead><tr><th>Period</th><th>Score (${c().settings.top_label} – ${c().settings.left_label})</th><th>Last digits</th><th>Column / row</th><th>Square</th><th>Winner</th><th>Prize</th><th>Check</th><th></th></tr></thead><tbody>
+          ${a.results.map((r) => html`<tr>
+            <td><b>${r.label}</b>${r.game && a.games.length > 1 ? html`<div class="muted">${r.game.name}</div>` : ''}</td>
+            <td>${r.scores ? `${r.scores.top} – ${r.scores.left}` : '—'}</td>
+            <td>${r.scores ? `${r.scores.topDigit} / ${r.scores.leftDigit}` : '—'}</td>
+            <td>${r.position ? `col ${r.position.col}, row ${r.position.row}` : '—'}</td>
+            <td>${r.position ? `#${r.position.square}` : '—'}</td>
+            <td>${r.winner ? html`${r.winner.name}${r.winner.reference ? html`<div class="muted mono">${r.winner.reference}</div>` : ''}` : r.rolled ? 'Unsold · rolled' : r.house ? 'Unsold · team' : '—'}</td>
+            <td>${money(r.amountCents || 0)}</td>
+            <td class="v-${r.verify.status}" title="${r.verify.detail ? JSON.stringify(r.verify.detail) : ''}">${LBL[r.verify.status] || r.verify.status}${r.verify.at ? html`<div class="muted" style="font-weight:400">${fmtDate(r.verify.at, { hour: 'numeric', minute: '2-digit' })}</div>` : ''}${r.verify.status === 'pending' && r.verify.attempts ? html`<div class="muted" style="font-weight:400">attempt ${r.verify.attempts}</div>` : ''}</td>
+            <td>${r.verify.status === 'pending' || r.verify.status === 'mismatch' ? html`<button class="btn btn-xs" data-approve="${r.key}">Approve</button>` : ''}</td></tr>`)}
+        </tbody></table>` : html`<p class="muted small">No results yet — they appear here as each quarter ends.</p>`}
+        ${a.results.some((r) => r.numbers) ? html`<p class="small muted" style="margin-top:.6rem">How to check: find the last digit of each team's score on the axis — the column under the ${c().settings.top_label} digit and the row beside the ${c().settings.left_label} digit meet at the winning square.</p>` : ''}
+      </div></div>`;
+  }
+
   function activityTab() {
     if (!st.audit) return html`<div class="page-loading" style="min-height:120px"><div class="spinner"></div></div>`;
     return html`<div class="card"><h3 class="card-title">Activity log</h3><ul class="audit-list">${st.audit.map((a) => html`<li><time>${fmtDate(a.created_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
@@ -482,6 +541,7 @@ export async function contestPage(id) {
   async function reload() {
     await Promise.all([load(), loadOrders()]);
     st.audit = null;
+    st.scoring = null;
     render();
   }
   async function setPay(target, status) {
@@ -547,6 +607,20 @@ export async function contestPage(id) {
     });
   }
 
+  on(root, 'click', '[data-admin-numgame]', (_e, b) => { st.numGame = Number(b.dataset.adminNumgame); render(); });
+  on(root, 'click', '[data-action="reverify"]', async (_e, b) => {
+    b.disabled = true; b.textContent = 'Checking…';
+    try { const r = await api(`${API}/verify`, { method: 'POST' }); toast(r.verified || r.mismatched || r.waiting ? `${r.verified} verified · ${r.waiting} still checking · ${r.mismatched} need review` : 'Nothing waiting for verification', r.mismatched ? 'err' : 'ok'); } catch (err) { toast(err.message, 'err'); }
+    st.scoring = null; await reload();
+  });
+  on(root, 'click', '[data-approve]', async (_e, b) => {
+    const key = b.dataset.approve;
+    const r = st.scoring?.results.find((x) => x.key === key);
+    const ok = await confirmDialog({ title: `Approve ${r?.label || 'result'}?`, message: `Only approve after checking the official box score shows ${r?.scores ? `${r.scores.top} – ${r.scores.left}` : 'this score'}. This is recorded in the activity log.`, confirmText: 'I checked — approve' });
+    if (!ok) return;
+    try { await api(`${API}/results/${encodeURIComponent(key)}/approve`, { method: 'POST', body: { confirm: true, note: 'Approved from score audit' } }); toast('Approved', 'ok'); } catch (err) { toast(err.message, 'err'); }
+    await reload();
+  });
   on(root, 'click', '[data-tab]', (e, b) => { e.preventDefault(); st.tab = b.dataset.tab; history.replaceState({}, '', `${location.pathname}?tab=${st.tab}`); render(); });
   on(root, 'click', '[data-status]', (_e, b) => changeStatus(b.dataset.status));
   on(root, 'click', '[data-action=digits]', drawDigits);

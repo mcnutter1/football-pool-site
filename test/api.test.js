@@ -332,3 +332,49 @@ test('TBD game with autolink is stored and exposed to admins', async () => {
   const games = (await agent.get(`/api/admin/t/${T}/c/${c.body.contest.id}`)).body.games;
   assert.deepEqual(games[0].autolink, { league: 'nfl', seasontype: 3, week: 5 });
 });
+
+test('verification helpers: period cut-offs and consistency checks', async () => {
+  const { scoreAt, consistencyIssues } = await import('../server/lib/verify.js');
+  const snap = { state: 'in', period: 3, homeLines: [7, 3, 0], awayLines: [0, 10, 7], homeScore: 10, awayScore: 17 };
+  assert.deepEqual(scoreAt(snap, 'q1'), { home: 7, away: 0 });
+  assert.deepEqual(scoreAt(snap, 'q2'), { home: 10, away: 10 });
+  assert.equal(scoreAt(snap, 'q3'), null, 'Q3 still in progress');
+  assert.equal(scoreAt(snap, 'final'), null);
+  const fin = { state: 'post', period: 5, homeLines: [7, 3, 0, 7, 3], awayLines: [0, 10, 7, 0, 0], homeScore: 20, awayScore: 17 };
+  assert.deepEqual(scoreAt(fin, 'final'), { home: 20, away: 17 }, 'final includes OT');
+  assert.deepEqual(consistencyIssues(fin), []);
+  assert.equal(consistencyIssues({ ...fin, homeScore: 21 }).length, 1);
+});
+
+test('per-game numbers: same squares, different axis numbers for each game', () => {
+  const base = { grid: 10, price_cents: 100, top_side: 'away', payouts: { mode: 'percent', basis: 'full', pool_percent: 100, periods: { q1: 0, q2: 0, q3: 0, final: 100 }, unsold: 'house' } };
+  const id = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const rev = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+  const settings = { ...base, digits: { published_at: 'x', top: id, left: id, games: { 1: { top: id, left: id }, 2: { top: rev, left: rev } } } };
+  const g = (gid) => ({ id: gid, state: 'post', period: 4, awayScore: 21, homeScore: 14, awayLines: [], homeLines: [], away: { abbr: 'A' }, home: { abbr: 'H' } });
+  const res = computeSquares(settings, [g(1), g(2)], []);
+  assert.equal(res.periods.find((p) => p.key === '1:final').square, 41, 'game 1: row 4, col 1');
+  assert.equal(res.periods.find((p) => p.key === '2:final').square, 58, 'game 2: reversed numbers -> row 5, col 8');
+});
+
+test('score audit lists every result; disputed results need an explicit, logged approval', async () => {
+  let r = await agent.get(`/api/admin/t/${T}/c/${contestId}/scoring-audit`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.results.length, 4);
+  const fin = r.body.results.find((x) => x.key === 'final');
+  assert.deepEqual([fin.scores.top, fin.scores.left, fin.scores.topDigit, fin.scores.leftDigit], [20, 17, 0, 7]);
+  const d = db.get('SELECT settings FROM contests WHERE id = ?', contestId);
+  const digits = JSON.parse(d.settings).digits;
+  assert.equal(fin.position.col, digits.top.indexOf(0) + 1);
+  assert.equal(fin.position.row, digits.left.indexOf(7) + 1);
+  assert.equal(fin.verify.status, 'manual', 'manually scored games are organizer-confirmed');
+  assert.ok(r.body.feed && typeof r.body.feed.requests === 'number');
+
+  db.run("UPDATE results SET verify_status = 'mismatch' WHERE contest_id = ? AND period_key = 'final'", contestId);
+  const url = `/api/admin/t/${T}/c/${contestId}/results/final/approve`;
+  assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({})).status, 400, 'confirmation required');
+  assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({ confirm: true, note: 'checked box score' })).status, 200);
+  assert.equal(db.get("SELECT verify_status s FROM results WHERE contest_id = ? AND period_key = 'final'", contestId).s, 'manual');
+  assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({ confirm: true })).status, 404, 'nothing left to approve');
+  assert.ok(db.get("SELECT 1 FROM audit_log WHERE contest_id = ? AND action = 'result_approved_manually'", contestId));
+});

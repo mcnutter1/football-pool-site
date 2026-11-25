@@ -14,6 +14,8 @@ import {
 } from '../lib/util.js';
 import { isUniqueViolation } from '../db.js';
 import { getPlayer, listPlayers, normalizePlayer, propagatePlayer, resolvePlayer } from '../lib/players.js';
+import { scoringAudit, verifyContest } from '../lib/verify.js';
+import { feedHealth } from '../lib/espn.js';
 import { buildBoard } from './public.js';
 import { sendInvite } from './auth.js';
 import { sendMail } from '../lib/mailer.js';
@@ -495,6 +497,10 @@ export function adminRoutes(db) {
     if (req.body?.confirm !== true) throw badRequest('Confirm publishing the digits — they cannot be changed afterwards');
     if (c.status === 'open' && req.body?.allowWhileOpen !== true) throw conflict('Close the board to new entries before publishing digits (or confirm an early publish).', { needsOpenConfirm: true });
     const digits = { top: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), left: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), published_at: nowIso() };
+    const gameList = contestGames(db, c.id);
+    if ((c.settings.digits_mode || 'same') === 'per_game' && gameList.length > 1) {
+      digits.games = Object.fromEntries(gameList.map((g, i) => [g.id, i === 0 ? { top: digits.top, left: digits.left } : { top: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), left: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) }]));
+    }
     const rev = db.tx(() => {
       const fresh = getContestById(db, c.id);
       if (fresh.settings.digits?.published_at) throw conflict('Digits are already published and locked');
@@ -512,6 +518,7 @@ export function adminRoutes(db) {
     const c = loadContest(req);
     if (c.status === 'final') throw conflict('This pool is final');
     if (c.type === 'pickem' && db.get('SELECT COUNT(*) n FROM pickem_entries WHERE contest_id = ? AND released_at IS NULL', c.id).n) throw conflict('Games cannot be changed after entries are submitted');
+    if (c.settings.digits?.games) throw conflict('Each game already has its own drawn numbers, so the games can no longer change');
     const rows = await resolveGames(c.type, req.body?.games || []);
     if (c.is_demo) for (const g of rows) Object.assign(g, { provider: 'sim', league: null, event_id: null, state: 'pre', period: 0, home_score: 0, away_score: 0, home_lines: '[]', away_lines: '[]' });
     const rev = db.tx(() => {
@@ -566,6 +573,31 @@ export function adminRoutes(db) {
     const n = db.run('UPDATE results SET paid_out_at = ? WHERE contest_id = ? AND period_key = ?', paid ? nowIso() : null, c.id, String(req.params.key)).changes;
     if (!n) throw notFound('Result not found');
     audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: paid ? 'payout_marked_paid' : 'payout_marked_unpaid', target: req.params.key, ip: req.ip });
+    res.json({ ok: true });
+  });
+
+  // ---------- Scoring audit / verification ----------
+  r.get('/t/:t/c/:id/scoring-audit', member, (req, res) => {
+    const c = loadContest(req);
+    res.json({ results: scoringAudit(db, c), feed: feedHealth(), games: contestGames(db, c.id).map(({ sim, ...g }) => g) });
+  });
+
+  r.post('/t/:t/c/:id/verify', member, async (req, res) => {
+    const c = loadContest(req);
+    await pollOnce(db, { force: true, contestId: c.id }).catch(() => 0);
+    const out = await verifyContest(db, c.id, { force: true });
+    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'verify_requested', details: out, ip: req.ip });
+    res.json(out);
+  });
+
+  r.post('/t/:t/c/:id/results/:key/approve', member, (req, res) => {
+    const c = loadContest(req);
+    if (req.body?.confirm !== true) throw badRequest('Confirm you checked the official score');
+    const note = v.str(req.body?.note, 'Note', { max: 300 });
+    const n = db.run("UPDATE results SET verify_status = 'manual', verified_at = ? WHERE contest_id = ? AND period_key = ? AND verify_status IN ('pending','mismatch')", nowIso(), c.id, String(req.params.key)).changes;
+    if (!n) throw notFound('Nothing to approve');
+    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'result_approved_manually', target: req.params.key, details: { note }, ip: req.ip });
+    afterGameChange(db, c.id);
     res.json({ ok: true });
   });
 

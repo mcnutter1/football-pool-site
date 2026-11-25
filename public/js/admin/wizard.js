@@ -176,7 +176,7 @@ export function wizard() {
       <span><b>Demo mode</b> — create a practice pool with a simulated game. Fill it with fake fans and run a whole game in a minute to see exactly how it works.</span></label>`;
 
   const stepGame = () => html`<h3 class="card-title">${isSquares() ? 'Pick the game(s)' : 'Pick the games'}</h3>
-    ${isSquares() ? html`<p class="small muted" style="margin-top:-.4rem">Pick one game, or several to use <b>one board for all of them</b> (e.g. all three Thanksgiving games) — squares are bought once, the same numbers apply to every game, and the prize pool is split evenly across the games.</p>` : ''}
+    ${isSquares() ? html`<p class="small muted" style="margin-top:-.4rem">Pick one game, or several to use <b>one board for all of them</b> (e.g. all three Thanksgiving games) — squares are bought once and stay in the same spot for every game (you choose whether the numbers change per game), and the prize pool is split evenly across the games.</p>` : ''}
     <div class="seg" style="margin-bottom:.9rem"><button type="button" data-mode="sched" aria-pressed="${!s.useCustom}">From schedule</button><button type="button" data-mode="custom" aria-pressed="${s.useCustom}">Custom / TBD game</button></div>
     <div id="sched" class="${s.useCustom ? 'hidden' : ''}"></div>
     <div id="custom" class="${s.useCustom ? '' : 'hidden'}">
@@ -222,6 +222,10 @@ export function wizard() {
           <label class="field"><span>Side axis label</span><input name="left_label" value="${d.left_label}" maxlength="32" required></label>
           <label class="field"><span>Top axis is the…</span><select name="top_side"><option value="away" ${d.top_side === 'away' ? 'selected' : ''}>Away team</option><option value="home" ${d.top_side === 'home' ? 'selected' : ''}>Home team</option></select></label>
         </div>
+        ${!s.useCustom && s.games.length > 1 ? html`<label class="field"><span>Numbers across the ${s.games.length} games</span><select name="digits_mode">
+          <option value="same" ${d.digits_mode !== 'per_game' ? 'selected' : ''}>Same numbers for every game</option>
+          <option value="per_game" ${d.digits_mode === 'per_game' ? 'selected' : ''}>New numbers for each game (squares stay put)</option></select>
+          <span class="hint">New numbers each game gives every square a fresh shot in each game.</span></label>` : ''}
         <div class="field"><span class="label">Quarter payouts</span>
           <div class="radio-cards">${PRESETS.map((p, i) => html`<label class="radio-card"><input type="radio" name="preset" value="${i}" ${JSON.stringify(p.p) === JSON.stringify(d.periods) ? 'checked' : ''}>${p.name}<small>${p.desc}</small></label>`)}</div></div>
         <div class="grid-2">${['q1', 'q2', 'q3', 'final'].map((k) => html`<label class="field"><span>${{ q1: '1st quarter', q2: 'Halftime', q3: '3rd quarter', final: 'Final' }[k]} %</span><input name="p_${k}" type="number" min="0" max="100" value="${d.periods[k]}"></label>`)}</div>
@@ -271,7 +275,7 @@ export function wizard() {
     if (s.step === 2) {
       Object.assign(d, { title: val('title'), slug: val('slug'), subtitle: val('subtitle'), price: val('price'), pool_percent: Number(val('pool_percent')) });
       if (isSquares()) {
-        Object.assign(d, { max: Number(val('max')), top_label: val('top_label'), left_label: val('left_label'), top_side: val('top_side'), unsold: val('unsold') });
+        Object.assign(d, { max: Number(val('max')), top_label: val('top_label'), left_label: val('left_label'), top_side: val('top_side'), unsold: val('unsold'), digits_mode: val('digits_mode') || d.digits_mode || 'same' });
         d.periods = { q1: Number(val('p_q1')), q2: Number(val('p_q2')), q3: Number(val('p_q3')), final: Number(val('p_final')) };
       } else {
         d.places = [0, 1, 2].map((i) => Number(val(`place${i}`)) || 0);
@@ -318,7 +322,7 @@ export function wizard() {
       payment: { methods: s.pay.methods, venmo_handle: s.pay.venmo_handle, cash_instructions: s.pay.cash_instructions, other_label: s.pay.other_label, other_instructions: s.pay.other_instructions },
       collect: { phone: s.pay.phone, player: s.pay.player, player_label: s.pay.player_label, email: s.pay.email },
     };
-    if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
+    if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, digits_mode: d.digits_mode === 'per_game' && s.games.length > 1 ? 'per_game' : 'same', payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
     else Object.assign(settings, { scoring: s.type === 'confidence' ? 'confidence' : 'straight', tiebreaker: d.tiebreaker, payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, places: d.places } });
     const games = s.useCustom
       ? [{ provider: 'manual', name: s.custom.name, startTime: s.custom.start ? new Date(s.custom.start).toISOString() : null, home: { name: s.custom.home }, away: { name: s.custom.away }, autolink: s.custom.autolink || undefined }]

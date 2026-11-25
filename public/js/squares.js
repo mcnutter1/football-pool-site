@@ -2,6 +2,13 @@
 import { $, api, boot, html, money, on, sheet, store, toast, uid, fmtDate } from './core.js';
 import { participantFields, readParticipant, receiptHtml, wireParticipantForm } from './checkout.js';
 
+const VERIFY_LABEL = { verified: '✓ Verified', manual: '✓ Confirmed', pending: '⏳ Verifying', mismatch: '⚠ Under review' };
+const VERIFY_TIP = {
+  verified: 'Score double-checked against a second official data source',
+  manual: 'Score confirmed by the contest organizer',
+  pending: 'Double-checking this score against a second data source',
+  mismatch: 'Data sources disagree — the organizer is reviewing before this is final',
+};
 const STATE_CLASS = { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid' };
 
 const initials = (name) => {
@@ -91,6 +98,7 @@ export class SquaresView {
           <div class="p-amt">${money(p.amount)}</div>
           <div class="p-who">${who}</div>
           ${p.complete && p.top != null ? html`<div class="p-score">${b.contest.topLabel.split(' ')[0]} ${p.top} · ${b.contest.leftLabel.split(' ')[0]} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
+          ${p.complete && p.verify ? html`<div class="p-verify v-${p.verify}" title="${VERIFY_TIP[p.verify] || ''}">${VERIFY_LABEL[p.verify] || ''}</div>` : ''}
         </div>`;
       })}</div>`;
     };
@@ -98,11 +106,24 @@ export class SquaresView {
     return html`<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
   }
 
+  /** Which game's numbers the board is showing (per-game numbers mode). */
+  numbersGameIndex(b) {
+    if (!b.digitsByGame) return 0;
+    if (this.numGame != null && this.numGame < b.digitsByGame.length) return this.numGame;
+    const gs = b.games || [];
+    const liveIdx = gs.findIndex((g) => g.state === 'in' || g.state === 'half');
+    if (liveIdx >= 0) return liveIdx;
+    const next = gs.findIndex((g) => g.state === 'pre');
+    return next >= 0 ? next : 0;
+  }
+
   boardSection(b) {
     const c = b.contest;
     const n = c.grid;
-    const d = b.digits;
-    const live = b.live;
+    const gi = this.numbersGameIndex(b);
+    const d = b.digitsByGame ? b.digitsByGame[gi] : b.digits;
+    const gameForNums = b.games?.[gi];
+    const live = b.digitsByGame ? (b.lives || []).find((l) => l.gameId === gameForNums?.id) || null : b.live;
     const topHl = d && live ? d.top.findIndex((cell) => cell.includes(live.top % 10)) : -1;
     const leftHl = d && live ? d.left.findIndex((cell) => cell.includes(live.left % 10)) : -1;
     const digit = (cell, hl) => (d ? html`<div class="digit ${hl ? 'hl' : ''}">${cell.join('·')}</div>` : html`<div class="digit hidden-digit" title="Numbers are drawn after the board closes">?</div>`);
@@ -134,6 +155,9 @@ export class SquaresView {
           </div>
         </div>
       </div>
+      ${b.digitsByGame ? html`<div class="num-switch no-print" role="group" aria-label="Show numbers for">
+        <span class="small muted">Numbers for:</span>${b.games.map((g, k) => html`<button type="button" class="${k === gi ? 'on' : ''}" data-numgame="${k}" aria-pressed="${k === gi}">G${k + 1} ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' \u25cf' : ''}</button>`)}</div>
+        <p class="print-only small"><b>Numbers shown: Game ${gi + 1} \u2014 ${gameForNums?.away?.abbr} @ ${gameForNums?.home?.abbr}</b> (each game has its own numbers)</p>` : ''}
       ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason} Tap any square for details.</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>`}
       <div class="board-scroller">
         <div class="board n${n} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
@@ -195,9 +219,10 @@ export class SquaresView {
     const sq = b.squares[i];
     const r = Math.floor(i / n);
     const col = i % n;
-    const d = b.digits;
+    const d = b.digitsByGame ? b.digitsByGame[this.numbersGameIndex(b)] : b.digits;
     const topD = d ? d.top[col].join(' or ') : null;
     const leftD = d ? d.left[r].join(' or ') : null;
+    const perGame = b.digitsByGame ? b.digitsByGame.map((g, k) => ({ g: b.games[k], top: g.top[col].join(' or '), left: g.left[r].join(' or ') })) : null;
     const wins = b.periods.filter((p) => p.complete && p.square === i);
     const leadingIn = (b.lives?.length ? b.lives : b.live ? [b.live] : []).filter((l) => l.square === i);
     const leading = leadingIn[0];
@@ -218,7 +243,10 @@ export class SquaresView {
           <dt>${c.topLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${topD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
           <dt>${c.leftLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${leftD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
         </dl>
-        ${d ? html`<p class="small muted">This square wins a period when the last digit of the ${c.topLabel} score is ${topD} and the ${c.leftLabel} score is ${leftD} at the end of it.</p>` : ''}
+        ${perGame ? html`<p class="small" style="margin:0 0 .4rem"><b>Your numbers change each game — same square:</b></p>
+          <table class="table small" style="margin-bottom:.8rem"><thead><tr><th>Game</th><th>${c.topLabel}</th><th>${c.leftLabel}</th></tr></thead><tbody>
+          ${perGame.map((x, k) => html`<tr><td>G${k + 1} ${x.g?.away?.abbr} @ ${x.g?.home?.abbr}</td><td><b>${x.top}</b></td><td><b>${x.left}</b></td></tr>`)}</tbody></table>` : ''}
+        ${d && !perGame ? html`<p class="small muted">This square wins a period when the last digit of the ${c.topLabel} score is ${topD} and the ${c.leftLabel} score is ${leftD} at the end of it.</p>` : ''}
         <div class="sheet-foot" style="flex-wrap:wrap">
           ${sq.s !== 'a' && !sq.m ? html`<button class="btn ${watched ? '' : 'btn-dark'} grow" data-watch-toggle="${i}">${watched ? 'Stop watching' : '👁 Watch this square'}</button>` : ''}
           ${sq.s === 'a' && b.accepting ? html`<button class="btn btn-primary grow" data-select="${i}">${this.selected.has(i) ? 'Remove from my picks' : 'Pick this square'}</button>` : ''}
@@ -274,6 +302,7 @@ export class SquaresView {
       this.toggleSelect(i);
     });
     on(app, 'click', '[data-detail]', (_e, el) => this.detail(Number(el.dataset.detail)));
+    on(app, 'click', '[data-numgame]', (_e, el) => { this.numGame = Number(el.dataset.numgame); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=clear-sel]', () => { this.selected.clear(); this.saveSel(); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=fit]', () => { this.zoom = false; store.set('tph_zoom', false); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=zoom]', () => { this.zoom = true; store.set('tph_zoom', true); this.update(this.ctx.board); });

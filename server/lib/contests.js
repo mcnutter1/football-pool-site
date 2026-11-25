@@ -43,6 +43,7 @@ export function defaultSettings(type) {
     left_label: 'HOME',
     top_side: 'away',
     payouts: { mode: 'percent', basis: 'sold', pool_percent: 50, periods: { q1: 25, q2: 25, q3: 25, final: 25 }, unsold: 'rollover' },
+    digits_mode: 'same',
     digits: { top: null, left: null, published_at: null },
   };
 }
@@ -113,6 +114,8 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
       if (Math.abs(sum - 100) > 0.01) throw badRequest(`Quarter payout percentages must add up to 100 (currently ${sum})`);
     }
     out.digits = current.digits || { top: null, left: null, published_at: null };
+    out.digits_mode = v.oneOf(s.digits_mode || 'same', 'Numbers mode', ['same', 'per_game']);
+    if (out.digits?.published_at && out.digits_mode !== (current.digits_mode || 'same')) throw badRequest('Numbers are already drawn — the numbers mode can no longer change');
   } else {
     out.scoring = v.oneOf(s.scoring, 'Scoring', ['straight', 'confidence']);
     out.tiebreaker = Boolean(s.tiebreaker);

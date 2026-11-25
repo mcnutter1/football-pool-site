@@ -4,6 +4,7 @@ import { createApp } from './app.js';
 import { startPoller } from './lib/games.js';
 import { startSimTicker } from './lib/sim.js';
 import { requestAllCerts } from './lib/certs.js';
+import { startVerifier } from './lib/verify.js';
 
 const db = openDb();
 const app = createApp(db);
@@ -14,6 +15,7 @@ const server = app.listen(config.port, config.host, () => {
 server.keepAliveTimeout = 65_000;
 
 if (config.enablePoller) startPoller(db);
+if (config.enablePoller) startVerifier(db);
 startSimTicker(db);
 requestAllCerts(db);
 
