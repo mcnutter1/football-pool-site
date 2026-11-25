@@ -46,36 +46,55 @@ export function periodScores(game) {
   });
 }
 
-export function potInfo(settings, soldCount) {
+export function potInfo(settings, soldCount, gameCount = 1) {
   const po = settings.payouts;
   const price = settings.price_cents;
   const full = cellCount(settings) * price;
   const gross = soldCount * price;
   const basis = po.basis === 'full' ? full : gross;
   const active = SQUARE_PERIODS.filter((p) => Number(po.periods[p.key]) > 0);
-  const amounts = {};
-  let prizePool;
-  if (po.mode === 'fixed') {
-    for (const p of active) amounts[p.key] = Math.round(po.periods[p.key]);
-    prizePool = Object.values(amounts).reduce((a, b) => a + b, 0);
-  } else {
-    prizePool = Math.floor((basis * po.pool_percent) / 100);
+  const n = Math.max(1, gameCount);
+  // Multi-game boards split the prize pool evenly across games, then by period within each game.
+  const splitGame = (pool) => {
+    const per = Math.floor(pool / n);
+    return Array.from({ length: n }, (_, i) => (i === n - 1 ? pool - per * (n - 1) : per));
+  };
+  const byPeriod = (pool) => {
+    const out = {};
     let used = 0;
     active.forEach((p, i) => {
-      const amt = i === active.length - 1 ? prizePool - used : Math.floor((prizePool * po.periods[p.key]) / 100);
-      amounts[p.key] = amt;
+      const amt = i === active.length - 1 ? pool - used : Math.floor((pool * po.periods[p.key]) / 100);
+      out[p.key] = amt;
       used += amt;
     });
+    return out;
+  };
+  let prizePool;
+  let gameAmounts;
+  if (po.mode === 'fixed') {
+    const each = Object.fromEntries(active.map((p) => [p.key, Math.round(po.periods[p.key])]));
+    gameAmounts = Array.from({ length: n }, () => ({ ...each }));
+    prizePool = Object.values(each).reduce((a, b) => a + b, 0) * n;
+  } else {
+    prizePool = Math.floor((basis * po.pool_percent) / 100);
+    gameAmounts = splitGame(prizePool).map(byPeriod);
   }
   const fullPrize = po.mode === 'fixed' ? prizePool : Math.floor((full * po.pool_percent) / 100);
-  return { price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool), amounts, activePeriods: active.map((p) => p.key) };
+  return {
+    price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool),
+    games: n, amounts: gameAmounts[0], gameAmounts, activePeriods: active.map((p) => p.key),
+  };
 }
 
-/** Pure winner computation for a squares contest. */
-export function computeSquares(settings, game, reservations) {
+const gameTag = (g) => `${g?.away?.abbr || 'AWY'} @ ${g?.home?.abbr || 'HOM'}`;
+
+/** Pure winner computation for a squares contest across one or more games (same board + numbers for every game). */
+export function computeSquares(settings, gamesIn, reservations) {
+  const games = (Array.isArray(gamesIn) ? gamesIn : [gamesIn]).filter(Boolean);
+  const multi = games.length > 1;
   const grid = settings.grid;
   const byIdx = new Map(reservations.map((r) => [r.square_idx, r]));
-  const pot = potInfo(settings, reservations.length);
+  const pot = potInfo(settings, reservations.length, games.length);
   const d = settings.digits || {};
   const hasDigits = Boolean(d.published_at && d.top && d.left);
   const topSide = settings.top_side;
@@ -88,42 +107,51 @@ export function computeSquares(settings, game, reservations) {
   };
 
   const periods = [];
-  let carry = 0;
-  const scores = periodScores(game);
   const active = pot.activePeriods;
-  for (const ps of scores) {
-    if (!active.includes(ps.key)) continue;
-    const base = pot.amounts[ps.key] || 0;
-    const entry = { key: ps.key, label: ps.label, short: ps.short, complete: Boolean(game && ps.complete), amount: base + carry, base };
-    if (!entry.complete) { periods.push(entry); continue; }
-    entry.top = ps[topSide];
-    entry.left = ps[leftSide];
-    entry.square = locate(entry.top, entry.left);
-    if (entry.square == null) { entry.pending = 'digits'; periods.push(entry); continue; }
-    const r = byIdx.get(entry.square);
-    const isLast = ps.key === active[active.length - 1];
-    if (r) {
-      entry.winner = { name: r.display_name, orderId: r.order_id, reservationId: r.id, paid: r.payment_status === 'paid', email: r.email };
-      carry = 0;
-    } else if (settings.payouts.unsold === 'rollover' && !isLast) {
-      entry.rolled = true;
-      carry = entry.amount;
-    } else {
-      entry.house = true;
-      carry = 0;
+  (games.length ? games : [null]).forEach((game, gi) => {
+    let carry = 0;
+    const amounts = pot.gameAmounts[gi] || pot.amounts;
+    const scores = game ? periodScores(game) : SQUARE_PERIODS.map((P) => ({ ...P, complete: false }));
+    for (const ps of scores) {
+      if (!active.includes(ps.key)) continue;
+      const base = amounts[ps.key] || 0;
+      const entry = {
+        key: multi ? `${game.id}:${ps.key}` : ps.key,
+        label: multi ? `${gameTag(game)} · ${ps.label}` : ps.label,
+        short: multi ? `G${gi + 1} ${ps.short}` : ps.short,
+        periodKey: ps.key, periodLabel: ps.label, gameIndex: gi, gameId: game?.id ?? null, gameTag: game ? gameTag(game) : null,
+        complete: Boolean(game && ps.complete), amount: base + carry, base,
+      };
+      if (!entry.complete) { periods.push(entry); continue; }
+      entry.top = ps[topSide];
+      entry.left = ps[leftSide];
+      entry.square = locate(entry.top, entry.left);
+      if (entry.square == null) { entry.pending = 'digits'; periods.push(entry); continue; }
+      const r = byIdx.get(entry.square);
+      const isLast = ps.key === active[active.length - 1];
+      if (r) {
+        entry.winner = { name: r.display_name, orderId: r.order_id, reservationId: r.id, paid: r.payment_status === 'paid', email: r.email };
+        carry = 0;
+      } else if (settings.payouts.unsold === 'rollover' && !isLast) {
+        entry.rolled = true;
+        carry = entry.amount;
+      } else {
+        entry.house = true;
+        carry = 0;
+      }
+      periods.push(entry);
     }
-    periods.push(entry);
-  }
+  });
 
-  let live = null;
-  if (game && (game.state === 'in' || game.state === 'half')) {
+  const lives = games.filter((g) => g.state === 'in' || g.state === 'half').map((game) => {
     const top = topSide === 'home' ? game.homeScore : game.awayScore;
     const left = topSide === 'home' ? game.awayScore : game.homeScore;
     const sq = locate(top, left);
     const r = sq == null ? null : byIdx.get(sq);
-    live = { top, left, square: sq, name: r ? r.display_name : null };
-  }
-  return { pot, periods, live, hasDigits };
+    return { gameId: game.id, gameTag: gameTag(game), top, left, square: sq, name: r ? r.display_name : null };
+  });
+  const live = lives[0] || null;
+  return { pot, periods, live, lives, hasDigits };
 }
 
 /** Persist completed-period winners. Returns true if any stored result changed. */
@@ -151,8 +179,9 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
   const total = cellCount(s);
   const reservations = activeReservations(db, contest.id);
   const mine = deviceOrderIds(db, contest.id, deviceId);
-  const game = contestGames(db, contest.id)[0] || null;
-  const computed = computeSquares(s, game, reservations);
+  const games = contestGames(db, contest.id);
+  const game = games[0] || null;
+  const computed = computeSquares(s, games, reservations);
   const winners = new Map();
   for (const p of computed.periods) if (p.square != null && p.complete) winners.set(p.square, [...(winners.get(p.square) || []), p.short]);
 
@@ -176,9 +205,11 @@ export function squaresBoard(db, contest, { deviceId = null, admin = false } = {
     counts: { total, available: total - unpaid - paid, unpaid, paid },
     digits: d.published_at ? { top: axisCells(d.top, s.grid), left: axisCells(d.left, s.grid), publishedAt: d.published_at } : null,
     game,
+    games: games.map(({ sim, ...g }) => g),
     pot: computed.pot,
     periods: computed.periods.map(({ winner, ...p }) => ({ ...p, winner: winner ? { name: winner.name, paid: winner.paid, mine: mine.has(winner.orderId) } : null })),
     live: computed.live,
+    lives: computed.lives,
     mineCount: squares.filter((q) => q.m).length,
   };
 }

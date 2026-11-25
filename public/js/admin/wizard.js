@@ -23,7 +23,7 @@ function quickPicks() {
 /**
  * Renders a schedule picker into `el`. multi=false → one game. onChange(selectedEvents[]).
  */
-export function schedulePicker(el, { multi = false, initial = [], onChange }) {
+export function schedulePicker(el, { multi = false, initial = [], onChange, onTbd = null }) {
   const st = { league: initial[0]?.league || 'nfl', q: {}, data: null, selected: new Map(initial.map((e) => [e.eventId, e])), loading: false, err: null, quick: initial[0]?.league === 'ncaaf' ? 7 : 0 };
   const load = async () => {
     const seq = (st.seq = (st.seq || 0) + 1);
@@ -40,6 +40,21 @@ export function schedulePicker(el, { multi = false, initial = [], onChange }) {
     const cal = st.data?.calendar || [];
     return cal.filter((c) => c.entries?.length).map((c) => html`<optgroup label="${c.label}">${c.entries.map((e) => html`<option value="${c.value}|${e.value}" ${String(st.q.seasontype) === String(c.value) && String(st.q.week) === String(e.value) ? 'selected' : ''}>${e.label} · ${e.detail || ''}</option>`)}</optgroup>`);
   };
+  // The Super Bowl appears on the feed only once both teams are known; offer a TBD game that auto-links later.
+  const superBowlPreset = () => {
+    const post = (st.data?.calendar || []).find((c) => String(c.value) === '3');
+    const entry = post?.entries.find((e) => /super bowl/i.test(e.label));
+    let start = null;
+    if (entry?.endDate) {
+      const d = new Date(entry.endDate);
+      d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+      d.setUTCHours(23, 30, 0, 0);
+      if (d > new Date(entry.endDate)) d.setUTCDate(d.getUTCDate() - 7);
+      start = d.toISOString();
+    }
+    return { name: 'Super Bowl', away: 'NFC Champion', home: 'AFC Champion', startIso: start, autolink: { league: 'nfl', seasontype: 3, week: Number(entry?.value || 5) } };
+  };
+  const isSuperBowlQuery = () => st.league === 'nfl' && String(st.q.seasontype) === '3' && String(st.q.week) === '5';
   const draw = () => {
     const evs = st.data?.events || [];
     el.innerHTML = String(html`
@@ -52,7 +67,10 @@ export function schedulePicker(el, { multi = false, initial = [], onChange }) {
       <div class="chips-scroll" role="group" aria-label="Quick picks">${quickPicks().map((p, i) => html`<button type="button" data-quick="${i}" aria-pressed="${st.quick === i}">${p.label}</button>`)}</div>
       ${st.loading ? html`<div class="page-loading" style="min-height:160px"><div class="spinner"></div></div>`
         : st.err ? html`<p class="notice warn">${st.err}</p>`
-          : !evs.length ? html`<p class="notice">No games found for this selection yet. For games without a schedule (like a future Super Bowl), use <b>Custom / TBD game</b> below and link it to the live game later.</p>`
+          : !evs.length ? (isSuperBowlQuery() && onTbd
+            ? html`<div class="notice info"><b>The Super Bowl matchup isn't set yet.</b> Set it up now with the teams as "NFC Champion" and "AFC Champion" — families can start buying squares today. We'll automatically link the real game and turn on live scoring as soon as the matchup is announced.
+                <div style="margin-top:.6rem"><button type="button" class="btn btn-primary" data-tbd="superbowl">🏆 Set up the Super Bowl (teams TBD)</button></div></div>`
+            : html`<p class="notice">No games found for this selection yet.${onTbd ? html` <button type="button" class="link-btn" data-tbd="custom">Use a custom / TBD game instead</button>` : ' For games without a schedule, use a custom / TBD game.'}</p>`)
             : html`${multi ? html`<div class="row between" style="margin:.4rem 0"><span class="small muted">${st.selected.size} selected</span><button type="button" class="btn btn-xs" data-all>Select all ${evs.length}</button></div>` : ''}
               <div class="sched-list">${evs.map((e) => html`<button type="button" class="sched-game" data-ev="${e.eventId}" aria-pressed="${st.selected.has(e.eventId)}">
                 <div><div class="tm">${teamBadge(e.away)}${e.away.rank ? `#${e.away.rank} ` : ''}${e.away.name}${e.state !== 'pre' ? html` <b>${e.awayScore}</b>` : ''}</div>
@@ -72,6 +90,7 @@ export function schedulePicker(el, { multi = false, initial = [], onChange }) {
     draw(); emit();
   });
   on(el, 'click', '[data-all]', () => { for (const e of st.data.events) st.selected.set(e.eventId, e); draw(); emit(); });
+  on(el, 'click', '[data-tbd]', (_e, b) => onTbd?.(b.dataset.tbd === 'superbowl' ? superBowlPreset() : null));
   load();
   return { get selected() { return [...st.selected.values()]; } };
 }
@@ -97,16 +116,26 @@ export function wizard() {
   const isSquares = () => s.type.startsWith('squares');
   const steps = ['Type', 'Game', 'Details', 'Payments', 'Review'];
 
+  const slateName = () => {
+    const d = new Date(s.games[0]?.startTime || Date.now());
+    const day = new Date(d.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    if (day.getMonth() === 10 && day.getDay() === 4 && day.getDate() >= 22) return 'THANKSGIVING';
+    if (day.getMonth() === 11 && day.getDate() === 25) return 'CHRISTMAS';
+    return (s.games[0]?.notes || '').split(' - ')[0].toUpperCase() || d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+  };
+
   const autoTitles = () => {
     const g = s.useCustom ? null : s.games[0];
+    const multiSq = isSquares() && !s.useCustom && s.games.length > 1;
     if (!s.d.title) {
       if (s.useCustom && s.custom?.name) s.d.title = `${s.custom.name} ${isSquares() ? 'Squares' : "Pick'em"}`.toUpperCase();
+      else if (multiSq) s.d.title = `${slateName()} SQUARES`.slice(0, 60);
       else if (g && isSquares()) s.d.title = (/super bowl/i.test(g.notes || g.name) ? 'SUPER BOWL POOL' : `${g.away.abbr} vs ${g.home.abbr} SQUARES`).toUpperCase();
-      else if (s.games.length) s.d.title = `${(s.games[0].notes || 'WEEKEND').split(' - ')[0]} PICK'EM`.toUpperCase().slice(0, 60);
+      else if (s.games.length) s.d.title = `${slateName()} PICK'EM`.slice(0, 60);
     }
     if (isSquares()) {
-      const top = s.useCustom ? s.custom?.away : g?.away?.name;
-      const left = s.useCustom ? s.custom?.home : g?.home?.name;
+      const top = multiSq ? 'Away team' : s.useCustom ? s.custom?.away : g?.away?.name;
+      const left = multiSq ? 'Home team' : s.useCustom ? s.custom?.home : g?.home?.name;
       if (!s.d.top_label && top) s.d.top_label = top.toUpperCase().slice(0, 32);
       if (!s.d.left_label && left) s.d.left_label = left.toUpperCase().slice(0, 32);
     }
@@ -131,7 +160,7 @@ export function wizard() {
     if (!box) return;
     const cells = s.type === 'squares5' ? 25 : 100;
     box.innerHTML = String(payoutPreview({
-      priceCents: Math.round(Number(f.price.value || 0) * 100), cells, sold: cells, mode: 'percent', poolPct: Number(f.pool_percent.value), basis: 'full',
+      priceCents: Math.round(Number(f.price.value || 0) * 100), cells, sold: cells, mode: 'percent', poolPct: Number(f.pool_percent.value), basis: 'full', games: s.useCustom ? 1 : Math.max(1, s.games.length),
       periods: Object.fromEntries(['q1', 'q2', 'q3', 'final'].map((k) => [k, Number(f.elements[`p_${k}`].value || 0)])),
     }));
   };
@@ -146,11 +175,13 @@ export function wizard() {
     <label class="check" style="margin-top:1.25rem"><input type="checkbox" name="demo" ${s.demo ? 'checked' : ''}>
       <span><b>Demo mode</b> — create a practice pool with a simulated game. Fill it with fake fans and run a whole game in a minute to see exactly how it works.</span></label>`;
 
-  const stepGame = () => html`<h3 class="card-title">${isSquares() ? 'Pick the game' : 'Pick the games'}</h3>
+  const stepGame = () => html`<h3 class="card-title">${isSquares() ? 'Pick the game(s)' : 'Pick the games'}</h3>
+    ${isSquares() ? html`<p class="small muted" style="margin-top:-.4rem">Pick one game, or several to use <b>one board for all of them</b> (e.g. all three Thanksgiving games) — squares are bought once, the same numbers apply to every game, and the prize pool is split evenly across the games.</p>` : ''}
     <div class="seg" style="margin-bottom:.9rem"><button type="button" data-mode="sched" aria-pressed="${!s.useCustom}">From schedule</button><button type="button" data-mode="custom" aria-pressed="${s.useCustom}">Custom / TBD game</button></div>
     <div id="sched" class="${s.useCustom ? 'hidden' : ''}"></div>
     <div id="custom" class="${s.useCustom ? '' : 'hidden'}">
-      <p class="small muted">Great for the Super Bowl before teams are set, a playoff game that isn't scheduled yet, or any game you'll score by hand. You can link it to the live game later and scores will flow in automatically.</p>
+      ${s.custom?.autolink ? html`<p class="notice ok small">✅ This game will <b>link to the live feed automatically</b> once the matchup is announced — scores and winners will then update on their own.</p>`
+        : html`<p class="small muted">Great for a game that isn't scheduled yet, or any game you'll score by hand. You can link it to the live game later from the pool's Game tab.</p>`}
       <div class="grid-2">
         <label class="field"><span>Game name</span><input name="c_name" value="${s.custom?.name || ''}" placeholder="Super Bowl LXI"></label>
         <label class="field"><span>Kickoff</span><input name="c_start" type="datetime-local" value="${s.custom?.start || ''}"></label>
@@ -159,7 +190,16 @@ export function wizard() {
       </div></div>`;
 
   const mountGame = () => {
-    schedulePicker($('#sched'), { multi: !isSquares(), initial: s.games, onChange: (evs) => { s.games = evs; } });
+    schedulePicker($('#sched'), {
+      multi: true, initial: s.games, onChange: (evs) => { s.games = evs; },
+      onTbd: (preset) => {
+        const local = (iso) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+        s.useCustom = true;
+        s.custom = preset ? { name: preset.name, start: local(preset.startIso), away: preset.away, home: preset.home, autolink: preset.autolink } : { name: '', start: '', away: '', home: '' };
+        if (preset && isSquares()) Object.assign(s.d, { title: s.d.title || 'SUPER BOWL POOL', top_label: 'NFC CHAMPIONS', left_label: 'AFC CHAMPIONS', top_side: 'away' });
+        draw();
+      },
+    });
   };
 
   const stepDetails = () => {
@@ -226,7 +266,7 @@ export function wizard() {
     const val = (n) => f.elements[n]?.value;
     if (s.step === 0) s.demo = f.demo.checked;
     if (s.step === 1) {
-      s.custom = { name: val('c_name') || '', start: val('c_start') || '', away: val('c_away') || '', home: val('c_home') || '' };
+      s.custom = { name: val('c_name') || '', start: val('c_start') || '', away: val('c_away') || '', home: val('c_home') || '', autolink: s.custom?.autolink };
     }
     if (s.step === 2) {
       Object.assign(d, { title: val('title'), slug: val('slug'), subtitle: val('subtitle'), price: val('price'), pool_percent: Number(val('pool_percent')) });
@@ -251,6 +291,7 @@ export function wizard() {
       if (s.useCustom) {
         if (!s.custom.away || !s.custom.home) throw new Error('Enter both team names (placeholders like "AFC Champion" are fine)');
       } else if (!s.games.length) throw new Error(isSquares() ? 'Pick a game, or use Custom / TBD' : 'Pick at least one game');
+      if (isSquares() && !s.useCustom && s.games.length > 8) throw new Error('A squares board can cover up to 8 games');
     }
     if (s.step === 2) {
       if (!s.d.title) throw new Error('Give your pool a name');
@@ -280,7 +321,7 @@ export function wizard() {
     if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
     else Object.assign(settings, { scoring: s.type === 'confidence' ? 'confidence' : 'straight', tiebreaker: d.tiebreaker, payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, places: d.places } });
     const games = s.useCustom
-      ? [{ provider: 'manual', name: s.custom.name, startTime: s.custom.start ? new Date(s.custom.start).toISOString() : null, home: { name: s.custom.home }, away: { name: s.custom.away } }]
+      ? [{ provider: 'manual', name: s.custom.name, startTime: s.custom.start ? new Date(s.custom.start).toISOString() : null, home: { name: s.custom.home }, away: { name: s.custom.away }, autolink: s.custom.autolink || undefined }]
       : s.games.map((g) => ({ provider: 'espn', league: g.league, eventId: g.eventId, name: g.notes || '' }));
     const r = await api(`/admin/t/${T}/contests`, { method: 'POST', body: { type, title: d.title, slug: d.slug || undefined, settings, games, isDemo: s.demo } });
     toast(s.demo ? 'Demo pool created — try the simulator!' : 'Pool created as a draft', 'ok');

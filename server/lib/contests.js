@@ -184,6 +184,7 @@ export function hydrateGame(g) {
     homeLines: parseJson(g.home_lines, []),
     awayLines: parseJson(g.away_lines, []),
     sim: g.sim ? parseJson(g.sim, null) : null,
+    autolink: g.autolink ? parseJson(g.autolink, null) : null,
     lastSyncedAt: g.last_synced_at,
   };
 }

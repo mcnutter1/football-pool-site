@@ -292,3 +292,43 @@ test('roster: pick a player on entry, edits sync to open pools, removal keeps hi
   const bad = await request(app).post(`/api/t/${T}/c/pool/reservations`).send({ ...person, playerId: jake.id, squares: [77] });
   assert.equal(bad.status === 400 || bad.status === 409, true, 'removed player cannot be picked');
 });
+
+test('multi-game squares: one board, pool split per game, final only after every game ends', async () => {
+  const settings = { grid: 10, price_cents: 1000, top_side: 'away', payouts: { mode: 'percent', basis: 'full', pool_percent: 60, periods: { q1: 25, q2: 25, q3: 25, final: 25 }, unsold: 'house' },
+    digits: { top: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], left: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], published_at: 'x' } };
+  const g = (id, state, away, home) => ({ id, state, period: state === 'pre' ? 0 : 4, awayScore: away, homeScore: home, awayLines: [away, 0, 0, 0], homeLines: [home, 0, 0, 0], away: { abbr: `A${id}` }, home: { abbr: `H${id}` } });
+  const res = computeSquares(settings, [g(1, 'post', 3, 7), g(2, 'post', 10, 14), g(3, 'pre', 0, 0)], [{ id: 1, square_idx: 73, payment_status: 'paid', order_id: 1, display_name: 'Win A.' }]);
+  assert.equal(res.pot.prizePool, 60000);
+  assert.equal(res.pot.games, 3);
+  assert.equal(res.periods.length, 12, '4 periods x 3 games');
+  assert.equal(res.periods.filter((p) => p.gameIndex === 0).reduce((a, p) => a + p.base, 0), 20000, 'each game gets a third');
+  assert.equal(res.periods.find((p) => p.key === '1:final').winner.name, 'Win A.');
+  assert.ok(res.periods.find((p) => p.key === '2:final').house, 'square 44 unsold');
+  assert.ok(res.periods.filter((p) => p.gameIndex === 2).every((p) => !p.complete));
+
+  const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Thanksgiving Squares', slug: 'tday', settings: { price_cents: 500, payment: { methods: ['cash'] } },
+    games: [1, 2, 3].map((k) => ({ provider: 'manual', name: `Game ${k}`, home: { name: `Home ${k}` }, away: { name: `Away ${k}` } })),
+  });
+  assert.equal(c.status, 201, JSON.stringify(c.body));
+  const id = c.body.contest.id;
+  await agent.post(`/api/admin/t/${T}/c/${id}/status`).set('x-csrf-token', csrf).send({ status: 'closed' });
+  await agent.post(`/api/admin/t/${T}/c/${id}/digits`).set('x-csrf-token', csrf).send({ confirm: true });
+  const games = (await agent.get(`/api/admin/t/${T}/c/${id}`)).body.games;
+  assert.equal(games.length, 3);
+  for (const [k, gm] of games.entries()) {
+    await agent.patch(`/api/admin/t/${T}/c/${id}/games/${gm.id}`).set('x-csrf-token', csrf).send({ homeLines: [7, 0, 0, 0], awayLines: [3, 0, 0, 0], state: 'post', period: 4 });
+    const board = (await request(app).get(`/api/t/${T}/c/tday`)).body;
+    assert.equal(board.contest.status, k < 2 ? 'closed' : 'final', `final only after game ${k + 1}`);
+  }
+});
+
+test('TBD game with autolink is stored and exposed to admins', async () => {
+  const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Super Bowl Pool', slug: 'sb', settings: { price_cents: 1000, top_label: 'NFC CHAMPIONS', left_label: 'AFC CHAMPIONS', payment: { methods: ['cash'] } },
+    games: [{ provider: 'manual', name: 'Super Bowl', startTime: '2027-02-14T23:30:00Z', away: { name: 'NFC Champion' }, home: { name: 'AFC Champion' }, autolink: { league: 'nfl', seasontype: 3, week: 5 } }],
+  });
+  assert.equal(c.status, 201, JSON.stringify(c.body));
+  const games = (await agent.get(`/api/admin/t/${T}/c/${c.body.contest.id}`)).body.games;
+  assert.deepEqual(games[0].autolink, { league: 'nfl', seasontype: 3, week: 5 });
+});

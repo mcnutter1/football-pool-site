@@ -1,5 +1,5 @@
 // Squares board view: tap-to-select, sticky checkout, live winners.
-import { $, api, boot, html, money, on, sheet, store, toast, uid } from './core.js';
+import { $, api, boot, html, money, on, sheet, store, toast, uid, fmtDate } from './core.js';
 import { participantFields, readParticipant, receiptHtml, wireParticipantForm } from './checkout.js';
 
 const STATE_CLASS = { a: 'available', u: 'reserved-unpaid', p: 'reserved-paid' };
@@ -71,23 +71,31 @@ export class SquaresView {
 
   periodsHtml(b) {
     if (!b.periods?.length) return '';
-    const g = b.game;
-    const liveIdx = g && (g.state === 'in' || g.state === 'half') ? b.periods.findIndex((p) => !p.complete) : -1;
-    return html`<div class="periods" style="margin-bottom:1rem">${b.periods.map((p, i) => {
-      let who = html`<span class="muted">—</span>`;
-      let cls = '';
-      if (p.complete && p.winner) { who = html`🏆 ${p.winner.name}${p.winner.mine ? ' ★' : ''}`; cls = `done ${p.winner.mine ? 'mine' : ''}`; }
-      else if (p.complete && p.rolled) { who = html`<span class="muted">Unsold · rolls over</span>`; cls = 'rolled'; }
-      else if (p.complete && p.house) { who = html`<span class="muted">Unsold · to team</span>`; cls = 'rolled'; }
-      else if (p.complete && p.pending) { who = html`<span class="muted">Awaiting numbers</span>`; }
-      else if (i === liveIdx && b.live) { who = html`<span>Leading: <b>${b.live.name || (b.live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
-      return html`<div class="period ${cls}">
-        <div class="p-label">${p.label}</div>
-        <div class="p-amt">${money(p.amount)}</div>
-        <div class="p-who">${who}</div>
-        ${p.complete && p.top != null ? html`<div class="p-score">${b.contest.topLabel.split(' ')[0]} ${p.top} · ${b.contest.leftLabel.split(' ')[0]} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
-      </div>`;
-    })}</div>`;
+    const games = b.games?.length ? b.games : [b.game];
+    const multi = games.length > 1;
+    const strip = (gi) => {
+      const g = games[gi];
+      const list = b.periods.filter((p) => (p.gameIndex || 0) === gi);
+      const live = (b.lives || []).find((l) => l.gameId === g?.id) || (!multi ? b.live : null);
+      const liveIdx = g && (g.state === 'in' || g.state === 'half') ? list.findIndex((p) => !p.complete) : -1;
+      return html`<div class="periods" style="margin-bottom:${multi ? '.5rem' : '1rem'}">${list.map((p, i) => {
+        let who = html`<span class="muted">—</span>`;
+        let cls = '';
+        if (p.complete && p.winner) { who = html`🏆 ${p.winner.name}${p.winner.mine ? ' ★' : ''}`; cls = `done ${p.winner.mine ? 'mine' : ''}`; }
+        else if (p.complete && p.rolled) { who = html`<span class="muted">Unsold · rolls over</span>`; cls = 'rolled'; }
+        else if (p.complete && p.house) { who = html`<span class="muted">Unsold · to team</span>`; cls = 'rolled'; }
+        else if (p.complete && p.pending) { who = html`<span class="muted">Awaiting numbers</span>`; }
+        else if (i === liveIdx && live) { who = html`<span>Leading: <b>${live.name || (live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
+        return html`<div class="period ${cls}">
+          <div class="p-label">${p.periodLabel || p.label}</div>
+          <div class="p-amt">${money(p.amount)}</div>
+          <div class="p-who">${who}</div>
+          ${p.complete && p.top != null ? html`<div class="p-score">${b.contest.topLabel.split(' ')[0]} ${p.top} · ${b.contest.leftLabel.split(' ')[0]} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
+        </div>`;
+      })}</div>`;
+    };
+    if (!multi) return strip(0);
+    return html`<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
   }
 
   boardSection(b) {
@@ -107,7 +115,7 @@ export class SquaresView {
       cells.push(html`<div style="grid-row:${r + 3};grid-column:2" class="digit-wrap">${digit(d ? d.left[r] : null, r === leftHl)}</div>`);
       for (let j = 0; j < n; j++) {
         const i = r * n + j;
-        cells.push(this.squareHtml(b, b.squares[i], r + 3, j + 3, live && live.square === i));
+        cells.push(this.squareHtml(b, b.squares[i], r + 3, j + 3, (b.lives?.length ? b.lives : live ? [live] : []).some((l) => l.square === i)));
       }
     }
     return html`
@@ -191,7 +199,8 @@ export class SquaresView {
     const topD = d ? d.top[col].join(' or ') : null;
     const leftD = d ? d.left[r].join(' or ') : null;
     const wins = b.periods.filter((p) => p.complete && p.square === i);
-    const leading = b.live && b.live.square === i;
+    const leadingIn = (b.lives?.length ? b.lives : b.live ? [b.live] : []).filter((l) => l.square === i);
+    const leading = leadingIn[0];
     const status = sq.s === 'a' ? 'Available' : sq.s === 'p' ? 'Reserved · Paid' : 'Reserved · Unpaid';
     const watched = this.watch.has(i);
     const s = sheet({
@@ -202,7 +211,7 @@ export class SquaresView {
           <div><div class="sq-detail-name">${sq.s === 'a' ? 'Open square' : sq.n || 'Reserved'}${sq.m ? ' ★' : ''}</div>
             <div class="small muted">${status}${sq.m ? ' · This is your square' : ''}</div></div>
         </div>
-        ${leading ? html`<p class="notice ok small">🔥 Currently leading — ${c.topLabel} ${b.live.top}, ${c.leftLabel} ${b.live.left}</p>` : ''}
+        ${leadingIn.map((l) => html`<p class="notice ok small">🔥 Currently leading${l.gameTag && (b.games?.length > 1) ? ` ${l.gameTag}` : ''} — ${c.topLabel} ${l.top}, ${c.leftLabel} ${l.left}</p>`)}
         ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}</p>` : ''}
         <dl class="kv" style="margin:1rem 0">
           <dt>Row / column</dt><dd>Row ${r + 1}, column ${col + 1}</dd>
@@ -249,7 +258,7 @@ export class SquaresView {
         const sq = b.squares[i];
         const wins = b.periods.filter((p) => p.complete && p.square === i);
         return html`<button class="mine-item" style="text-align:left;background:#fff;cursor:pointer" data-detail="${i}">
-          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Reserved')}</b>${b.live?.square === i ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
+          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Reserved')}</b>${(b.lives || []).some((l) => l.square === i) ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
           ${wins.length ? html`<span class="small">🏆 ${wins.map((p) => p.short).join(', ')}</span>` : ''}</button>`;
       })}</div></div>`;
   }

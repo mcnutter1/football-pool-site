@@ -212,7 +212,7 @@ export async function contestPage(id) {
   // ---------------- Game ----------------
   function gameCard(g) {
     const n = Math.max(4, g.homeLines.length, g.awayLines.length);
-    const provider = { espn: html`<span class="chip chip-open">● Live feed</span>`, manual: html`<span class="chip chip-draft">Manual scoring</span>`, sim: html`<span class="chip chip-demo">Simulated</span>` }[g.provider];
+    const provider = g.autolink ? html`<span class="chip chip-closed">⏳ Auto-links when the matchup is set</span>` : { espn: html`<span class="chip chip-open">● Live feed</span>`, manual: html`<span class="chip chip-draft">Manual scoring</span>`, sim: html`<span class="chip chip-demo">Simulated</span>` }[g.provider];
     return html`<div class="card"><div class="row between"><div class="row" style="gap:.4rem">${provider}<b>${g.name || `${g.away.name} @ ${g.home.name}`}</b></div><span class="small muted">${gameStateLabel(g)}</span></div>
       <div class="row" style="margin:.75rem 0;gap:.75rem;font-weight:700">${teamBadge(g.away)} ${g.away.name} <span style="font-family:var(--font-head);font-size:1.6rem">${g.awayScore}</span>
         <span class="muted">@</span><span style="font-family:var(--font-head);font-size:1.6rem">${g.homeScore}</span> ${g.home.name} ${teamBadge(g.home)}</div>
@@ -336,7 +336,7 @@ export async function contestPage(id) {
     const grid = Number(f.grid.value);
     box.innerHTML = String(payoutPreview({
       priceCents: Math.round(Number(f.price.value || 0) * 100), cells: grid * grid, sold: c().stats.sold,
-      mode, poolPct: Number(f.po_pool.value || 0), basis: f.po_basis.value,
+      mode, poolPct: Number(f.po_pool.value || 0), basis: f.po_basis.value, games: Math.max(1, st.data.games.length),
       periods: Object.fromEntries(['q1', 'q2', 'q3', 'final'].map((k) => [k, mode === 'fixed' ? Math.round(num(k) * 100) : num(k)])),
     }));
   }
@@ -535,11 +535,11 @@ export async function contestPage(id) {
   }
   function linkGameSheet() {
     let chosen = [];
-    const s = sheet({ title: isSq() ? 'Choose the live game' : 'Pick games', wide: true, body: html`<div id="pick"></div><div class="sheet-foot"><button class="btn btn-primary btn-block" data-save>Use selected</button></div>` });
-    schedulePicker(s.el.querySelector('#pick'), { multi: !isSq(), onChange: (evs) => { chosen = evs; } });
+    const s = sheet({ title: isSq() ? 'Choose the live game(s)' : 'Pick games', wide: true, body: html`${isSq() ? html`<p class="small muted">Pick one game, or several to use this board for all of them (prize pool split evenly per game).</p>` : ''}<div id="pick"></div><div class="sheet-foot"><button class="btn btn-primary btn-block" data-save>Use selected</button></div>` });
+    schedulePicker(s.el.querySelector('#pick'), { multi: true, onChange: (evs) => { chosen = evs; } });
     s.el.querySelector('[data-save]').addEventListener('click', async () => {
       if (!chosen.length) return toast('Pick a game first', 'err');
-      const keepName = isSq() ? st.data.games[0]?.name : '';
+      const keepName = isSq() && chosen.length === 1 ? st.data.games[0]?.name : '';
       try {
         await api(`${API}/games`, { method: 'PUT', body: { games: chosen.map((g) => ({ provider: 'espn', league: g.league, eventId: g.eventId, name: keepName && !/ at /.test(keepName) ? keepName : g.notes || '' })) } });
         s.close(); toast('Game linked — live scoring is on', 'ok'); await reload();

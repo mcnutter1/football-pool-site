@@ -1,6 +1,6 @@
 import { config, tenantUrl } from '../config.js';
-import { audit, bumpRevision, contestGames, getContestById, notifyContest } from './contests.js';
-import { scoreboard, eventById, easternDate } from './espn.js';
+import { audit, bumpRevision, contestGames, getContestById, notifyContest, saveSettings } from './contests.js';
+import { scoreboard, eventById, easternDate, nflConference } from './espn.js';
 import { sendMail } from './mailer.js';
 import { computePickem, loadEntries, syncPickemResults } from './pickem.js';
 import { activeReservations, computeSquares, syncSquaresResults } from './squares.js';
@@ -54,9 +54,10 @@ export function afterGameChange(db, contestId, { publishAlways = true } = {}) {
   db.tx(() => {
     let changed = false;
     if (contest.type === 'squares') {
-      const computed = computeSquares(contest.settings, games[0] || null, activeReservations(db, contestId));
+      const computed = computeSquares(contest.settings, games, activeReservations(db, contestId));
       changed = syncSquaresResults(db, contest, computed);
-      finalize = games[0]?.state === 'post' && computed.hasDigits && !contest.finalized_at;
+      const done = games.length > 0 && games.every((g) => g.state === 'post' || g.state === 'canceled') && games.some((g) => g.state === 'post');
+      finalize = done && computed.hasDigits && !contest.finalized_at;
       winners = computed.periods.filter((p) => p.winner).map((p) => ({ label: p.label, amount: p.amount, ...p.winner }));
     } else {
       const computed = computePickem(contest.settings, games, loadEntries(db, contestId));
@@ -150,7 +151,56 @@ export async function pollOnce(db, { force = false, contestId = null } = {}) {
 }
 
 export function startPoller(db) {
-  const t = setInterval(() => pollOnce(db).catch((e) => console.error('[poll]', e)), 5000);
+  const t = setInterval(() => {
+    pollOnce(db).catch((e) => console.error('[poll]', e));
+    autoLinkOnce(db).catch((e) => console.error('[autolink]', e));
+  }, 5000);
   t.unref();
   return t;
+}
+
+// ---------------- Auto-link TBD games (e.g. Super Bowl before the teams are known) ----------------
+const isTbd = (t) => !t?.id || /^(tbd|tba)$/i.test(t.abbr || '');
+let linking = false;
+
+export async function autoLinkOnce(db, { force = false } = {}) {
+  if (linking) return 0;
+  linking = true;
+  let linked = 0;
+  try {
+    const rows = db.all(`SELECT g.id, g.contest_id, g.name, g.autolink, g.last_synced_at FROM games g JOIN contests c ON c.id = g.contest_id
+      WHERE g.provider = 'manual' AND g.autolink IS NOT NULL AND c.status IN ('draft','open','closed') AND c.is_demo = 0`);
+    for (const g of rows) {
+      if (!force && g.last_synced_at && Date.now() - new Date(g.last_synced_at).getTime() < 30 * 60e3) continue;
+      db.run('UPDATE games SET last_synced_at = ? WHERE id = ?', nowIso(), g.id);
+      let spec;
+      try { spec = JSON.parse(g.autolink); } catch { continue; }
+      let sb;
+      try { sb = await scoreboard(spec.league, { seasontype: spec.seasontype, week: spec.week }, 15 * 60e3); } catch (err) { console.warn('[autolink]', err.message); continue; }
+      const ready = sb.events.filter((e) => !isTbd(e.home) && !isTbd(e.away));
+      if (ready.length !== 1) continue; // only link when the match-up is unambiguous
+      const ev = ready[0];
+      const contest = getContestById(db, g.contest_id);
+      let topSide = null;
+      // Keep conference-labelled axes ("NFC CHAMPIONS" on top) pointing at the right team.
+      const conf = contest.type === 'squares' && spec.league === 'nfl' && /\b(AFC|NFC)\b/.exec(contest.settings.top_label || '');
+      if (conf) {
+        try {
+          const awayConf = await nflConference(ev.away.id);
+          if (awayConf) topSide = awayConf === conf[1] ? 'away' : 'home';
+        } catch { /* keep existing mapping */ }
+      }
+      db.tx(() => {
+        db.run("UPDATE games SET provider = 'espn', league = ?, event_id = ?, autolink = NULL WHERE id = ?", spec.league, ev.eventId, g.id);
+        if (topSide && topSide !== contest.settings.top_side) saveSettings(db, contest.id, { ...contest.settings, top_side: topSide });
+        audit(db, { tenantId: contest.tenant_id, contestId: contest.id, actor: 'system', action: 'game_autolinked', details: { event: ev.eventId, name: ev.name, topSide } });
+      });
+      updateGame(db, g.id, toRow(ev, { keepName: g.name }));
+      afterGameChange(db, contest.id);
+      linked++;
+    }
+  } finally {
+    linking = false;
+  }
+  return linked;
 }

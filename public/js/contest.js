@@ -49,7 +49,19 @@ function frame(b) {
     <div class="checkout-bar no-print" id="checkout-bar" aria-live="polite"></div>`);
 }
 
+function multiScore(b) {
+  return html`<div class="multi-score">${b.games.map((g, i) => {
+    const live = g.state === 'in' || g.state === 'half';
+    return html`<div class="ms-row ${live ? 'live' : ''}"><span class="ms-n">G${i + 1}</span>
+      <span class="ms-team">${teamBadge(g.away)}<b>${g.away.abbr}</b></span>
+      <span class="ms-score">${g.state === 'pre' ? '@' : html`${g.awayScore}<i>–</i>${g.homeScore}`}</span>
+      <span class="ms-team right"><b>${g.home.abbr}</b>${teamBadge(g.home)}</span>
+      <span class="ms-state">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : gameStateLabel(g)}</span></div>`;
+  })}<div class="ms-foot">One board for all ${b.games.length} games · ${b.contest.topLabel} = away team · ${b.contest.leftLabel} = home team</div></div>`;
+}
+
 function scorebug(b) {
+  if (b.contest.type === 'squares' && b.games?.length > 1) return multiScore(b);
   const g = b.game || (b.games?.length === 1 ? b.games[0] : null);
   if (!g) return '';
   const c = b.contest;
@@ -76,8 +88,11 @@ function infoSection(b) {
   const pot = b.pot || {};
   let payouts = '';
   if (c.type === 'squares') {
-    const P = b.periods || [];
-    payouts = html`<ul class="payout-list">${P.map((p) => html`<li><span>${p.label}${c.payouts.mode === 'percent' ? html` <span class="muted small">(${c.payouts.periods[p.key]}%)</span>` : ''}</span><b>${money(p.base)}</b></li>`)}</ul>
+    const nGames = pot.games || 1;
+    const P = (b.periods || []).filter((p) => (p.gameIndex || 0) === 0);
+    payouts = html`${nGames > 1 ? html`<p class="small" style="margin:0 0 .5rem"><b>${nGames} games, one board.</b> Your squares count in every game. Each game pays:</p>` : ''}
+      <ul class="payout-list">${P.map((p) => html`<li><span>${p.periodLabel || p.label}${c.payouts.mode === 'percent' ? html` <span class="muted small">(${c.payouts.periods[p.periodKey || p.key]}%)</span>` : ''}</span><b>${money(p.base)}</b></li>`)}</ul>
+      ${nGames > 1 ? html`<p class="small" style="margin:.4rem 0 0"><b>${nGames * P.length} chances to win</b> · ${money(pot.prizePool)} total in prizes.</p>` : ''}
       <p class="small muted" style="margin-top:.6rem">${c.payouts.mode === 'percent'
         ? html`Prize pool is ${c.payouts.pool_percent}% of ${c.payouts.basis === 'full' ? 'a full board' : 'squares sold'} (${money(pot.prizePool)} now${c.payouts.basis === 'sold' ? html` · ${money(pot.fullPrize)} if all ${c.grid * c.grid} sell` : ''}). The rest supports the team.`
         : 'Fixed payouts per period.'}

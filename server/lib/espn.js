@@ -121,6 +121,14 @@ export async function eventById(leagueKey, eventId, ttlMs = 15_000) {
   return normalizeCompetition(leagueKey, eventId, null, comp, { seasonType: data.header?.season?.type, week: data.header?.week });
 }
 
+/** NFL conference for a team id ('AFC' | 'NFC' | null). */
+export async function nflConference(teamId) {
+  if (!/^\d{1,4}$/.test(String(teamId || ''))) return null;
+  const data = await fetchJson(`${BASE}/nfl/teams/${teamId}`, 24 * 3600e3);
+  const parent = data.team?.groups?.parent?.id;
+  return parent === '8' ? 'AFC' : parent === '7' ? 'NFC' : null;
+}
+
 /** YYYYMMDD in US Eastern — ESPN buckets scoreboards by Eastern date. */
 export function easternDate(iso) {
   const d = iso ? new Date(iso) : new Date();

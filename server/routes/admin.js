@@ -5,7 +5,7 @@ import {
   audit, bumpRevision, contestGames, defaultSettings, getContestById, hydrateContest, normalizeSettings, notifyContest, saveSettings, SQUARE_PERIODS,
 } from '../lib/contests.js';
 import { LEAGUES, eventById, scoreboard } from '../lib/espn.js';
-import { afterGameChange, pollOnce, toRow, updateGame } from '../lib/games.js';
+import { afterGameChange, autoLinkOnce, pollOnce, toRow, updateGame } from '../lib/games.js';
 import { clearDemo, fillDemo, simAction } from '../lib/sim.js';
 import { BODY_FONTS, brandingOf, HEADING_FONTS, normalizeBranding, PRESETS } from '../lib/tenants.js';
 import { imageUpload, saveImage } from '../lib/uploads.js';
@@ -32,7 +32,7 @@ function uniqueSlug(db, tenantId, base) {
 
 async function resolveGames(type, list) {
   if (!Array.isArray(list)) throw badRequest('Games must be a list');
-  if (type === 'squares' && list.length !== 1) throw badRequest('A squares pool needs exactly one game');
+  if (type === 'squares' && (list.length < 1 || list.length > 8)) throw badRequest('A squares pool needs 1–8 games');
   if (type === 'pickem' && (list.length < 1 || list.length > 30)) throw badRequest("A pick'em needs 1–30 games");
   const out = [];
   for (const [i, g] of list.entries()) {
@@ -45,8 +45,11 @@ async function resolveGames(type, list) {
     } else if (g.provider === 'manual' || g.provider === 'sim') {
       const home = v.str(g.home?.name, 'Home/side team', { max: 40, required: true });
       const away = v.str(g.away?.name, 'Away/top team', { max: 40, required: true });
+      const al = g.autolink;
+      const autolink = g.provider === 'manual' && al && LEAGUES[al.league] && /^[1-4]$/.test(String(al.seasontype)) && /^\d{1,2}$/.test(String(al.week))
+        ? JSON.stringify({ league: al.league, seasontype: Number(al.seasontype), week: Number(al.week) }) : null;
       out.push({
-        provider: g.provider, league: null, event_id: null, sort_order: i,
+        provider: g.provider, league: null, event_id: null, sort_order: i, autolink,
         name: v.str(g.name, 'Game name', { max: 80 }) || `${away} vs ${home}`,
         start_time: v.date(g.startTime, 'Kickoff time'), venue: '', broadcast: '',
         home: JSON.stringify({ name: home, short: home, abbr: home.slice(0, 4).toUpperCase(), logo: g.home?.logo || null, color: g.home?.color || null }),
@@ -61,10 +64,10 @@ async function resolveGames(type, list) {
 function insertGames(db, contestId, rows) {
   for (const g of rows) {
     db.run(`INSERT INTO games(contest_id, sort_order, provider, league, event_id, name, start_time, venue, broadcast, home, away, state, period, clock, detail,
-      home_score, away_score, home_lines, away_lines, sim, last_synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      home_score, away_score, home_lines, away_lines, sim, last_synced_at, autolink) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     contestId, g.sort_order, g.provider, g.league, g.event_id, g.name, g.start_time, g.venue, g.broadcast, g.home, g.away, g.state, g.period, g.clock, g.detail,
     g.home_score, g.away_score, g.home_lines, g.away_lines, g.provider === 'sim' ? JSON.stringify({ minute: 0, running: false, speed: 'fast' }) : null,
-    g.provider === 'espn' ? nowIso() : null);
+    g.provider === 'espn' ? nowIso() : null, g.autolink || null);
   }
 }
 
@@ -552,7 +555,7 @@ export function adminRoutes(db) {
 
   r.post('/t/:t/c/:id/games/refresh', member, async (req, res) => {
     const c = loadContest(req);
-    const n = await pollOnce(db, { force: true, contestId: c.id });
+    const n = (await pollOnce(db, { force: true, contestId: c.id })) + (await autoLinkOnce(db, { force: true }));
     afterGameChange(db, c.id);
     res.json({ updated: n, games: contestGames(db, c.id) });
   });
