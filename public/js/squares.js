@@ -23,7 +23,7 @@ export class SquaresView {
     this.key = `tph_sel_${boot.tenant.slug}_${boot.contestSlug}`;
     this.watchKey = `tph_watch_${boot.tenant.slug}_${boot.contestSlug}`;
     this.selected = new Set(store.get(this.key, []));
-    this.watch = new Set(store.get(this.watchKey, []));
+    this.watchSets = new Map();
     this.zoom = store.get('tph_zoom', false);
     this.dim = null; // null | 'mine' | 'watch'
     this.bound = false;
@@ -32,7 +32,56 @@ export class SquaresView {
   }
 
   saveSel() { store.set(this.key, [...this.selected]); }
-  saveWatch() { store.set(this.watchKey, [...this.watch]); }
+  /** Store key for a game's watch list; multi-game boards keep a list per game. */
+  watchKeyFor(gameId) {
+    const b = this.ctx.board;
+    return b?.games?.length > 1 && gameId != null ? `${this.watchKey}_g${gameId}` : this.watchKey;
+  }
+
+  watchFor(gameId) {
+    const key = this.watchKeyFor(gameId);
+    if (!this.watchSets.has(key)) {
+      const first = this.ctx.board?.games?.[0]?.id === gameId;
+      // Lists saved before per-game watching belong to game 1.
+      this.watchSets.set(key, new Set(store.get(key, first ? store.get(this.watchKey, []) : [])));
+    }
+    return this.watchSets.get(key);
+  }
+
+  /** Watched squares for the game currently shown. */
+  get watch() { return this.watchFor(this.currentGame(this.ctx.board)?.id ?? null); }
+
+  /** Watch lists for alerts: one list, or { gameId: [...] } for multi-game boards. */
+  watchPayload() {
+    const b = this.ctx.board;
+    if (!(b?.games?.length > 1)) return [...this.watchFor(null)];
+    return Object.fromEntries(b.games.map((g) => [g.id, [...this.watchFor(g.id)]]));
+  }
+
+  saveWatch() {
+    const gid = this.currentGame(this.ctx.board)?.id ?? null;
+    store.set(this.watchKeyFor(gid), [...this.watchFor(gid)]);
+  }
+
+  currentGame(b) {
+    if (!b) return null;
+    return b.games?.length > 1 ? b.games[this.numbersGameIndex(b)] : null;
+  }
+
+  /** Periods, winners and live leaders for the game currently shown. */
+  gameScope(b) {
+    const multi = b.games?.length > 1;
+    const gi = multi ? this.numbersGameIndex(b) : 0;
+    const game = multi ? b.games[gi] : (b.game || b.games?.[0] || null);
+    const periods = multi ? b.periods.filter((p) => (p.gameIndex || 0) === gi) : b.periods;
+    const winners = new Map();
+    for (const p of periods) {
+      if (!p.complete || p.square == null) continue;
+      winners.set(p.square, [...(winners.get(p.square) || []), String(p.short || p.label).replace(/^G\d+ /, '')]);
+    }
+    const lives = multi ? (b.lives || []).filter((l) => l.gameId === game?.id) : (b.lives?.length ? b.lives : b.live ? [b.live] : []);
+    return { multi, gi, game, periods, winners, lives };
+  }
 
   /** Toast when a period ends on one of my or watched squares. */
   alertWins(b) {
@@ -43,7 +92,7 @@ export class SquaresView {
         if (!p.complete || p.square == null || this.seenWins.has(k)) continue;
         const sq = b.squares[p.square];
         if (sq?.m) toast(`🏆 Your square #${p.square + 1} won ${p.label}!`, 'ok');
-        else if (this.watch.has(p.square)) toast(`👁 Square #${p.square + 1}${sq?.n ? ` (${sq.n})` : ''} won ${p.label}!`, 'ok');
+        else if (this.watchFor(b.games?.length > 1 ? b.games[p.gameIndex || 0]?.id : null).has(p.square)) toast(`👁 Square #${p.square + 1}${sq?.n ? ` (${sq.n})` : ''} won ${p.label}!`, 'ok');
       }
     }
     this.seenWins = wins;
@@ -87,7 +136,7 @@ export class SquaresView {
         ${c.showPaid ? html`<span><i class="l-u"></i>Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
         ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
         ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
-        ${b.squares.some((q) => q.w) ? html`<span><i class="l-win"></i>Winner</span>` : ''}
+        ${this.gameScope(b).winners.size ? html`<span><i class="l-win"></i>Winner</span>` : ''}
       </div>
       ${b.digitsByGame ? html`<div class="small print-nums"><b>Board shows Game ${gi + 1} numbers (${gameForNums?.away?.abbr} @ ${gameForNums?.home?.abbr}).</b> Same squares, new numbers each game:
           ${b.digitsByGame.map((x, k) => html`<div><b>G${k + 1} ${b.games[k]?.away?.abbr} @ ${b.games[k]?.home?.abbr}</b> \u2014 ${axisLabels(c, b.games[k]).topAbbr}: <span class="mono">${x.top.map((t) => t.join('/')).join(' ')}</span> \u00b7 ${axisLabels(c, b.games[k]).leftAbbr}: <span class="mono">${x.left.map((t) => t.join('/')).join(' ')}</span></div>`)}</div>` : ''}
@@ -127,8 +176,8 @@ export class SquaresView {
 
   /** Which game's numbers the board is showing (per-game numbers mode). */
   numbersGameIndex(b) {
-    if (!b.digitsByGame) return 0;
-    if (this.numGame != null && this.numGame < b.digitsByGame.length) return this.numGame;
+    if (!(b.games?.length > 1)) return 0;
+    if (this.numGame != null && this.numGame < b.games.length) return this.numGame;
     const gs = b.games || [];
     const liveIdx = gs.findIndex((g) => g.state === 'in' || g.state === 'half');
     if (liveIdx >= 0) return liveIdx;
@@ -142,10 +191,11 @@ export class SquaresView {
     const gi = this.numbersGameIndex(b);
     const d = b.digitsByGame ? b.digitsByGame[gi] : b.digits;
     const gameForNums = b.games?.[gi];
-    const live = b.digitsByGame ? (b.lives || []).find((l) => l.gameId === gameForNums?.id) || null : b.live;
+    const live = b.games?.length > 1 ? (b.lives || []).find((l) => l.gameId === gameForNums?.id) || null : b.live;
     const topHl = d && live ? d.top.findIndex((cell) => cell.includes(live.top % 10)) : -1;
     const leftHl = d && live ? d.left.findIndex((cell) => cell.includes(live.left % 10)) : -1;
     const digit = (cell, hl) => (d ? html`<div class="digit ${hl ? 'hl' : ''}">${cell.join('·')}</div>` : html`<div class="digit hidden-digit" title="Numbers are drawn after the board closes">?</div>`);
+    const scope = this.gameScope(b);
     const cells = [];
     const L = axisLabels(c, gameForNums || b.game || b.games?.[0]);
     cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`);
@@ -156,11 +206,11 @@ export class SquaresView {
       cells.push(html`<div style="grid-row:${r + 3};grid-column:2" class="digit-wrap">${digit(d ? d.left[r] : null, r === leftHl)}</div>`);
       for (let j = 0; j < n; j++) {
         const i = r * n + j;
-        cells.push(this.squareHtml(b, b.squares[i], r + 3, j + 3, (b.lives?.length ? b.lives : live ? [live] : []).some((l) => l.square === i)));
+        cells.push(this.squareHtml(b, b.squares[i], r + 3, j + 3, scope.lives.some((l) => l.square === i)));
       }
     }
     return html`
-      ${b.digitsByGame ? html`<label class="game-picker no-print"><span>Numbers for</span>
+      ${b.games?.length > 1 ? html`<label class="game-picker no-print"><span>${b.digitsByGame ? 'Numbers for' : 'Showing'}</span>
         <span class="gp-select"><select data-numgame-select aria-label="Show the numbers for game">${b.games.map((g, k) => html`<option value="${k}" ${k === gi ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' · LIVE' : g.state === 'post' ? ' · Final' : ''}</option>`)}</select></span></label>` : ''}
       <div class="board-tools">
         <div class="legend" aria-label="Legend">
@@ -168,7 +218,7 @@ export class SquaresView {
           ${c.showPaid ? html`<span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
           ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
           ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
-          ${b.squares.some((q) => q.w) ? html`<span><i class="l-win"></i>Winner</span>` : ''}
+          ${this.gameScope(b).winners.size ? html`<span><i class="l-win"></i>Winner</span>` : ''}
         </div>
         <div class="row" style="gap:.4rem">
           ${b.mineCount ? html`<button class="btn btn-xs ${this.dim === 'mine' ? 'btn-dark' : ''}" data-action="dim" data-mode="mine" aria-pressed="${this.dim === 'mine'}">★ Mine (${b.mineCount})</button>` : ''}
@@ -191,7 +241,8 @@ export class SquaresView {
     const num = i + 1;
     const selected = this.selected.has(i) && sq.s === 'a';
     const cls = selected ? 'selected' : STATE_CLASS[sq.s];
-    const w = sq.w ? html`<span class="wtag">${sq.w.join(' · ')}</span>` : '';
+    const wins = this.gameScope(b).winners.get(i);
+    const w = wins ? html`<span class="wtag">${wins.join(' · ')}</span>` : '';
     let inner;
     let label;
     if (sq.s === 'a') {
@@ -203,7 +254,7 @@ export class SquaresView {
       inner = html`<span class="corner-num">${num}</span><span class="sq-body"><span class="nm">${sq.n || 'Taken'}</span><span class="ini" aria-hidden="true">${sq.n ? initials(sq.n) : '•'}</span>${showPl ? html`<span class="pl">${sq.p}</span>${sq.pn ? html`<span class="pln" aria-hidden="true">${sq.pn}</span>` : ''}` : ''}${status ? html`<span class="st">${status}</span>` : ''}</span>`;
       label = `Square ${num}, taken${sq.n ? ` by ${sq.n}` : ''}${showPl ? `, supporting ${sq.p}` : ''}${status ? `, ${status.toLowerCase()}` : ''}${sq.m ? ', yours' : ''}${this.watch.has(i) ? ', watching' : ''}`;
     }
-    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${this.watch.has(i) && !sq.m ? 'watched' : ''} ${sq.w ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
+    return html`<button type="button" class="square ${cls} ${sq.m ? 'mine' : ''} ${this.watch.has(i) && !sq.m ? 'watched' : ''} ${wins ? 'winner' : ''} ${isLive ? 'live' : ''} ${sq.s !== 'a' ? 'locked' : ''}"
       style="grid-row:${row};grid-column:${col}" data-i="${i}" data-r="${row}" data-c="${col}" aria-label="${label}" aria-pressed="${selected}">${inner}${w}</button>`;
   }
 
@@ -247,8 +298,9 @@ export class SquaresView {
     const leftD = d ? d.left[r].join(' or ') : null;
     const perGame = b.digitsByGame ? b.digitsByGame.map((g, k) => ({ g: b.games[k], L: axisLabels(c, b.games[k]), top: g.top[col].join(' or '), left: g.left[r].join(' or ') })) : null;
     const L = axisLabels(c, b.games?.[this.numbersGameIndex(b)] || b.game);
-    const wins = b.periods.filter((p) => p.complete && p.square === i);
-    const leadingIn = (b.lives?.length ? b.lives : b.live ? [b.live] : []).filter((l) => l.square === i);
+    const scope = this.gameScope(b);
+    const wins = scope.periods.filter((p) => p.complete && p.square === i);
+    const leadingIn = scope.lives.filter((l) => l.square === i);
     const leading = leadingIn[0];
     const status = sq.s === 'a' ? 'Available' : sq.s === 'p' ? 'Taken · Paid' : sq.s === 'u' ? 'Taken · Unpaid' : 'Taken';
     const watched = this.watch.has(i);
@@ -261,7 +313,7 @@ export class SquaresView {
             <div class="small muted">${status}${sq.m ? ' · This is your square' : ''}</div></div>
         </div>
         ${leadingIn.map((l) => html`<p class="notice ok small">🔥 Currently leading${l.gameTag && (b.games?.length > 1) ? ` ${l.gameTag}` : ''} — ${axisLabels(c, b.games?.find((g) => g.id === l.gameId) || b.game).topAbbr} ${l.top}, ${axisLabels(c, b.games?.find((g) => g.id === l.gameId) || b.game).leftAbbr} ${l.left}</p>`)}
-        ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}</p>` : ''}
+        ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}${scope.multi ? ` in Game ${scope.gi + 1}` : ''}</p>` : ''}
         <dl class="kv" style="margin:1rem 0">
           ${c.showPlayer && sq.p ? html`<dt>Supporting</dt><dd><b>${sq.p}</b></dd>` : ''}
           <dt>Row / column</dt><dd>Row ${r + 1}, column ${col + 1}</dd>
@@ -306,13 +358,14 @@ export class SquaresView {
     const b = this.ctx.board;
     if (!this.watch.size) return '';
     const list = [...this.watch].sort((a, z) => a - z).filter((i) => b.squares[i]);
-    return html`<div class="card" style="margin-top:1rem"><h3 class="card-title">👁 Watching</h3>
+    const scope = this.gameScope(b);
+    return html`<div class="card" style="margin-top:1rem"><h3 class="card-title">👁 Watching${scope.multi ? ` · Game ${scope.gi + 1} (${scope.game?.away?.abbr} @ ${scope.game?.home?.abbr})` : ''}</h3>
       <div class="mine-list">${list.map((i) => {
         const sq = b.squares[i];
-        const wins = b.periods.filter((p) => p.complete && p.square === i);
+        const wins = scope.periods.filter((p) => p.complete && p.square === i);
         return html`<button class="mine-item" style="text-align:left;background:#fff;cursor:pointer" data-detail="${i}">
-          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Taken')}${b.contest.showPlayer && sq.p ? html` <span class="muted small">(${sq.p})</span>` : ''}</b>${(b.lives || []).some((l) => l.square === i) ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
-          ${wins.length ? html`<span class="small">🏆 ${wins.map((p) => p.short).join(', ')}</span>` : ''}</button>`;
+          <div class="row between"><b>#${i + 1} · ${sq.n || (sq.s === 'a' ? 'Open' : 'Taken')}${b.contest.showPlayer && sq.p ? html` <span class="muted small">(${sq.p})</span>` : ''}</b>${scope.lives.some((l) => l.square === i) ? html`<span class="chip chip-live">Leading</span>` : ''}</div>
+          ${wins.length ? html`<span class="small">🏆 ${wins.map((p) => String(p.short).replace(/^G\d+ /, '')).join(', ')}</span>` : ''}</button>`;
       })}</div></div>`;
   }
 

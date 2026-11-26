@@ -184,7 +184,7 @@ async function init() {
     render();
     refreshMine();
     state.alerts = new Alerts({
-      apiBase: API, contest: b.contest, getWatch: () => [...(state.view.watch || [])],
+      apiBase: API, contest: b.contest, getWatch: () => state.view.watchPayload?.() || [],
       onState: (on) => { const btn = $('#alerts-btn'); if (btn) { btn.classList.toggle('on', on); btn.querySelector('span').textContent = on ? 'Alerts on' : 'Alerts'; } },
     });
     state.alerts.init();

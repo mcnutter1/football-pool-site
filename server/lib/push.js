@@ -48,7 +48,11 @@ export function normalizeSubscription(body) {
     results: ['all', 'mine', 'off'].includes(p.results) ? p.results : 'all',
     final: p.final !== false,
   };
-  const watch = Array.isArray(body?.watch) ? [...new Set(body.watch.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < 100))].slice(0, 100) : [];
+  const squares = (list) => (Array.isArray(list) ? [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < 100))].slice(0, 100) : []);
+  const w = body?.watch;
+  // Multi-game boards send { gameId: [squares] } because each game has its own watch list.
+  const watch = Array.isArray(w) ? squares(w)
+    : w && typeof w === 'object' ? Object.fromEntries(Object.entries(w).filter(([k]) => /^\d{1,10}$/.test(k)).slice(0, 8).map(([k, v]) => [k, squares(v)])) : [];
   return { endpoint, p256dh, auth, prefs, watch };
 }
 
@@ -112,7 +116,7 @@ export function dueEvents(db, contest) {
       const who = r.winner_name ? (showNames ? r.winner_name : 'A square holder') : (d.rolled ? 'Unsold — prize rolls over' : d.house ? 'Unsold — prize goes to the team' : 'No winner');
       const score = d.top != null ? ` (${d.top}–${d.left})` : '';
       events.push({
-        key, kind: 'result', at: r.verified_at || r.updated_at, square: sq, ownerDevices: owners.get(r.winner_order_id) || new Set(),
+        key, kind: 'result', at: r.verified_at || r.updated_at, square: sq, gameId: r.period_key.includes(':') ? r.period_key.split(':')[0] : null, ownerDevices: owners.get(r.winner_order_id) || new Set(),
         msg: { title: `${correction ? 'Corrected: ' : ''}${r.label}${score}`, body: r.winner_name ? `🏆 ${who} wins ${money(r.amount_cents)}${sq != null ? ` with square #${sq + 1}` : ''}` : who },
         mine: { title: `🏆 Your square won! ${r.label}`, body: `Square #${(sq ?? 0) + 1} wins ${money(r.amount_cents)}${score}` },
         watched: { title: `👁 Watched square #${(sq ?? 0) + 1} won ${r.label}`, body: `${showNames && r.winner_name ? `${r.winner_name} · ` : ''}${money(r.amount_cents)}${score}` },
@@ -144,7 +148,9 @@ function messageFor(ev, sub) {
   if (ev.kind === 'result') {
     if (prefs.results === 'off') return null;
     if (sub.device_id && ev.ownerDevices.has(sub.device_id)) return ev.mine;
-    if (ev.square != null && parseJson(sub.watch, []).includes(ev.square)) return ev.watched;
+    const w = parseJson(sub.watch, []);
+    const watched = Array.isArray(w) ? w : (w[ev.gameId] || []);
+    if (ev.square != null && watched.includes(ev.square)) return ev.watched;
     return prefs.results === 'all' ? ev.msg : null;
   }
   return null;
