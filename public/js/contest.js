@@ -1,5 +1,5 @@
 // Public contest page (squares or pick'em).
-import { $, api, boot, html, liveFeed, money, on, sheet, siteHeader, teamBadge, toast, gameStateLabel, fmtDate, loadMe } from './core.js';
+import { $, api, boot, html, liveFeed, money, on, sheet, siteHeader, teamBadge, toast, gameStateLabel, fmtDate, loadMe, axisLabels } from './core.js';
 import { mineHtml, payPanel } from './checkout.js';
 import { SquaresView } from './squares.js';
 import { PickemView } from './pickem.js';
@@ -57,7 +57,7 @@ function multiScore(b) {
       <span class="ms-team right"><b>${g.home.abbr}</b>${teamBadge(g.home)}</span>
       <span class="ms-state print-only-inline">${fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
       <span class="ms-state no-print">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : gameStateLabel(g)}</span></div>`;
-  })}<div class="ms-foot">One board for all ${b.games.length} games · ${b.contest.topLabel} = away team · ${b.contest.leftLabel} = home team</div></div>`;
+  })}<div class="ms-foot">One board for all ${b.games.length} games · ${b.contest.topSide === 'home' ? 'home' : 'away'} team across the top · ${b.contest.topSide === 'home' ? 'away' : 'home'} team down the side</div></div>`;
 }
 
 function scorebug(b) {
@@ -66,7 +66,8 @@ function scorebug(b) {
   if (!g) return '';
   const c = b.contest;
   const live = g.state === 'in' || g.state === 'half';
-  const axisTag = (side) => (c.type === 'squares' ? html`<span class="axis-tag">${c.topSide === side ? `▲ ${c.topLabel}` : `◀ ${c.leftLabel}`}</span>` : '');
+  const L = axisLabels(c, g);
+  const axisTag = (side) => (c.type === 'squares' ? html`<span class="axis-tag">${c.topSide === side ? `▲ ${L.decided ? 'Top' : L.top}` : `◀ ${L.decided ? 'Side' : L.left}`}</span>` : '');
   const team = (t, side, right) => html`<div class="team ${right ? 'right' : ''}">${teamBadge(t)}<div class="tname">${t.short || t.name}${t.record ? html`<small>${t.record}</small>` : ''}${axisTag(side)}</div></div>`;
   const n = Math.max(4, g.homeLines.length, g.awayLines.length);
   const cols = Array.from({ length: n }, (_, i) => i);

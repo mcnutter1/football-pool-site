@@ -1,5 +1,5 @@
 // Admin: single pool management (board, entries, game & scoring, settings, payouts, demo, share, activity).
-import { $, api, html, money, on, sheet, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel, statusChip, liveFeed, safeUrl, esc } from '../core.js';
+import { $, api, html, money, on, sheet, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel, statusChip, liveFeed, safeUrl, esc, axisLabels } from '../core.js';
 import { T, ROOT, ctx, navigate, setView, view, payoutPreview } from './shared.js';
 import { schedulePicker } from './wizard.js';
 
@@ -105,13 +105,13 @@ export async function contestPage(id) {
       return html`<div class="card" style="margin-bottom:1rem"><h3 class="card-title">🎲 Numbers drawn — new numbers for each game</h3>
         <p class="small muted">Published ${fmtDate(d.published_at)} — locked. Squares stay put; only the axis numbers change per game.</p>
         <label class="game-picker"><span>Board shows</span><span class="gp-select"><select data-admin-numgame>${gs.map((g, k) => html`<option value="${k}" ${k === numGameIdx() ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}</option>`)}</select></span></label>
-        ${st.data.board.digitsByGame.map((x, k) => html`<div class="small" style="margin-top:.3rem"><b>G${k + 1}</b> ${c().settings.top_label}: <span class="mono">${x.top.map((t) => t.join('·')).join(' ')}</span> · ${c().settings.left_label}: <span class="mono">${x.left.map((t) => t.join('·')).join(' ')}</span></div>`)}</div>`;
+        ${st.data.board.digitsByGame.map((x, k) => html`<div class="small" style="margin-top:.3rem"><b>G${k + 1}</b> ${axisLabels(st.data.board.contest, gs[k]).topAbbr}: <span class="mono">${x.top.map((t) => t.join('·')).join(' ')}</span> · ${axisLabels(st.data.board.contest, gs[k]).leftAbbr}: <span class="mono">${x.left.map((t) => t.join('·')).join(' ')}</span></div>`)}</div>`;
     }
     if (d?.published_at) {
       return html`<div class="card" style="margin-bottom:1rem"><h3 class="card-title">🎲 Numbers drawn</h3>
         <p class="small muted">Published ${fmtDate(d.published_at)} — locked.</p>
-        <div class="small"><b>${c().settings.top_label}:</b> <span class="mono">${d.top.join(' ')}</span></div>
-        <div class="small"><b>${c().settings.left_label}:</b> <span class="mono">${d.left.join(' ')}</span></div></div>`;
+        <div class="small"><b>${axisLabels(st.data.board.contest, st.data.board.game).top}:</b> <span class="mono">${d.top.join(' ')}</span></div>
+        <div class="small"><b>${axisLabels(st.data.board.contest, st.data.board.game).left}:</b> <span class="mono">${d.left.join(' ')}</span></div></div>`;
     }
     return html`<div class="card" style="margin-bottom:1rem"><div class="row between"><div><h3 class="card-title" style="margin:0">🎲 Numbers not drawn yet</h3>
       <p class="small muted" style="margin:.25rem 0 0">Close entries first, then draw. Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
@@ -132,8 +132,9 @@ export async function contestPage(id) {
     const b = st.data.board;
     const n = c().settings.grid;
     const d = b.digitsByGame ? b.digitsByGame[numGameIdx()] : b.digits;
-    const cells = [html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${b.contest.topLabel}</div>`,
-      html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${b.contest.leftLabel}</div>`];
+    const L = axisLabels(b.contest, b.games?.[numGameIdx()] || b.game);
+    const cells = [html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`,
+      html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${L.left}</div>`];
     for (let j = 0; j < n; j++) cells.push(html`<div class="digit ${d ? '' : 'hidden-digit'}" style="grid-row:2;grid-column:${j + 3}">${d ? d.top[j].join('·') : '?'}</div>`);
     for (let r = 0; r < n; r++) {
       cells.push(html`<div class="digit ${d ? '' : 'hidden-digit'}" style="grid-row:${r + 3};grid-column:2">${d ? d.left[r].join('·') : '?'}</div>`);
@@ -375,7 +376,7 @@ export async function contestPage(id) {
         ${b.periods.map((p) => {
           const r = results.get(p.key);
           return html`<tr><td data-label="Period"><b>${p.label}</b></td>
-            <td data-label="Score">${p.complete && p.top != null ? html`${b.contest.topLabel}: ${p.top} · ${b.contest.leftLabel}: ${p.left}${p.square != null ? html` → <b>#${p.square + 1}</b>` : ''}` : html`<span class="muted">${p.complete && p.pending ? 'Draw numbers first' : 'Not yet'}</span>`}</td>
+            <td data-label="Score">${p.complete && p.top != null ? html`${axisLabels(b.contest, b.games?.[p.gameIndex || 0] || b.game).topAbbr}: ${p.top} · ${axisLabels(b.contest, b.games?.[p.gameIndex || 0] || b.game).leftAbbr}: ${p.left}${p.square != null ? html` → <b>#${p.square + 1}</b>` : ''}` : html`<span class="muted">${p.complete && p.pending ? 'Draw numbers first' : 'Not yet'}</span>`}</td>
             <td data-label="Winner">${p.winner ? html`🏆 <b>${p.winner.name}</b> ${p.winner.paid ? '' : html`<span class="pay-badge unpaid">square unpaid</span>`}` : p.rolled ? 'Unsold — rolled over' : p.house ? 'Unsold — to team' : '—'}</td>
             <td data-label="Prize"><b>${money(p.amount)}</b></td>
             <td data-label="Paid out">${r && p.winner ? html`<label class="check"><input type="checkbox" data-paidout="${p.key}" ${r.paid_out_at ? 'checked' : ''}> ${r.paid_out_at ? fmtDate(r.paid_out_at, { dateStyle: 'short' }) : 'Prize paid out'}</label>` : ''}</td></tr>`;

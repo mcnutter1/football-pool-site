@@ -1,5 +1,5 @@
 // Squares board view: tap-to-select, sticky checkout, live winners.
-import { $, api, boot, html, money, on, sheet, store, toast, uid, fmtDate } from './core.js';
+import { $, api, boot, html, money, on, sheet, store, toast, uid, fmtDate, axisLabels } from './core.js';
 import { participantFields, readParticipant, receiptHtml, wireParticipantForm } from './checkout.js';
 
 const VERIFY_LABEL = { verified: '✓ Verified', manual: '✓ Confirmed', pending: '⏳ Verifying', mismatch: '⚠ Under review' };
@@ -90,7 +90,7 @@ export class SquaresView {
         ${b.squares.some((q) => q.w) ? html`<span><i class="l-win"></i>Winner</span>` : ''}
       </div>
       ${b.digitsByGame ? html`<div class="small print-nums"><b>Board shows Game ${gi + 1} numbers (${gameForNums?.away?.abbr} @ ${gameForNums?.home?.abbr}).</b> Same squares, new numbers each game:
-          ${b.digitsByGame.map((x, k) => html`<div><b>G${k + 1} ${b.games[k]?.away?.abbr} @ ${b.games[k]?.home?.abbr}</b> \u2014 ${c.topLabel}: <span class="mono">${x.top.map((t) => t.join('/')).join(' ')}</span> \u00b7 ${c.leftLabel}: <span class="mono">${x.left.map((t) => t.join('/')).join(' ')}</span></div>`)}</div>` : ''}
+          ${b.digitsByGame.map((x, k) => html`<div><b>G${k + 1} ${b.games[k]?.away?.abbr} @ ${b.games[k]?.home?.abbr}</b> \u2014 ${axisLabels(c, b.games[k]).topAbbr}: <span class="mono">${x.top.map((t) => t.join('/')).join(' ')}</span> \u00b7 ${axisLabels(c, b.games[k]).leftAbbr}: <span class="mono">${x.left.map((t) => t.join('/')).join(' ')}</span></div>`)}</div>` : ''}
     </div>`;
   }
 
@@ -115,7 +115,7 @@ export class SquaresView {
           <div class="p-label"><span class="pl-full">${p.periodLabel || p.label}</span><span class="pl-short">${String(p.short || '').replace(/^G\d+ /, '')}</span></div>
           <div class="p-amt">${money(p.amount)}</div>
           <div class="p-who">${who}</div>
-          ${p.complete && p.top != null ? html`<div class="p-score">${b.contest.topLabel.split(' ')[0]} ${p.top} · ${b.contest.leftLabel.split(' ')[0]} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
+          ${p.complete && p.top != null ? html`<div class="p-score">${axisLabels(b.contest, g).topAbbr} ${p.top} · ${axisLabels(b.contest, g).leftAbbr} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
           ${p.complete && p.verify ? html`<div class="p-verify v-${p.verify}" title="${VERIFY_TIP[p.verify] || ''}">${VERIFY_LABEL[p.verify] || ''}</div>` : ''}
         </div>`;
       })}</div>`;
@@ -147,8 +147,9 @@ export class SquaresView {
     const leftHl = d && live ? d.left.findIndex((cell) => cell.includes(live.left % 10)) : -1;
     const digit = (cell, hl) => (d ? html`<div class="digit ${hl ? 'hl' : ''}">${cell.join('·')}</div>` : html`<div class="digit hidden-digit" title="Numbers are drawn after the board closes">?</div>`);
     const cells = [];
-    cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${c.topLabel}</div>`);
-    cells.push(html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${c.leftLabel}</div>`);
+    const L = axisLabels(c, gameForNums || b.game || b.games?.[0]);
+    cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`);
+    cells.push(html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${L.left}</div>`);
     cells.push(html`<div class="corner" style="grid-row:2;grid-column:2"></div>`);
     for (let j = 0; j < n; j++) cells.push(html`<div style="grid-row:2;grid-column:${j + 3}" class="digit-wrap">${digit(d ? d.top[j] : null, j === topHl)}</div>`);
     for (let r = 0; r < n; r++) {
@@ -244,7 +245,8 @@ export class SquaresView {
     const d = b.digitsByGame ? b.digitsByGame[this.numbersGameIndex(b)] : b.digits;
     const topD = d ? d.top[col].join(' or ') : null;
     const leftD = d ? d.left[r].join(' or ') : null;
-    const perGame = b.digitsByGame ? b.digitsByGame.map((g, k) => ({ g: b.games[k], top: g.top[col].join(' or '), left: g.left[r].join(' or ') })) : null;
+    const perGame = b.digitsByGame ? b.digitsByGame.map((g, k) => ({ g: b.games[k], L: axisLabels(c, b.games[k]), top: g.top[col].join(' or '), left: g.left[r].join(' or ') })) : null;
+    const L = axisLabels(c, b.games?.[this.numbersGameIndex(b)] || b.game);
     const wins = b.periods.filter((p) => p.complete && p.square === i);
     const leadingIn = (b.lives?.length ? b.lives : b.live ? [b.live] : []).filter((l) => l.square === i);
     const leading = leadingIn[0];
@@ -258,18 +260,18 @@ export class SquaresView {
           <div><div class="sq-detail-name">${sq.s === 'a' ? 'Open square' : sq.n || 'Reserved'}${sq.m ? ' ★' : ''}</div>
             <div class="small muted">${status}${sq.m ? ' · This is your square' : ''}</div></div>
         </div>
-        ${leadingIn.map((l) => html`<p class="notice ok small">🔥 Currently leading${l.gameTag && (b.games?.length > 1) ? ` ${l.gameTag}` : ''} — ${c.topLabel} ${l.top}, ${c.leftLabel} ${l.left}</p>`)}
+        ${leadingIn.map((l) => html`<p class="notice ok small">🔥 Currently leading${l.gameTag && (b.games?.length > 1) ? ` ${l.gameTag}` : ''} — ${axisLabels(c, b.games?.find((g) => g.id === l.gameId) || b.game).topAbbr} ${l.top}, ${axisLabels(c, b.games?.find((g) => g.id === l.gameId) || b.game).leftAbbr} ${l.left}</p>`)}
         ${wins.length ? html`<p class="notice ok small">🏆 Won ${wins.map((p) => `${p.label} (${money(p.amount)})`).join(', ')}</p>` : ''}
         <dl class="kv" style="margin:1rem 0">
           ${c.showPlayer && sq.p ? html`<dt>Supporting</dt><dd><b>${sq.p}</b></dd>` : ''}
           <dt>Row / column</dt><dd>Row ${r + 1}, column ${col + 1}</dd>
-          <dt>${c.topLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${topD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
-          <dt>${c.leftLabel}</dt><dd>${d ? html`score ends in <b class="big-digit">${leftD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
+          <dt>${L.top}</dt><dd>${d ? html`score ends in <b class="big-digit">${topD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
+          <dt>${L.left}</dt><dd>${d ? html`score ends in <b class="big-digit">${leftD}</b>` : html`<span class="muted">number drawn after the board closes</span>`}</dd>
         </dl>
         ${perGame ? html`<p class="small" style="margin:0 0 .4rem"><b>Your numbers change each game — same square:</b></p>
-          <table class="table small" style="margin-bottom:.8rem"><thead><tr><th>Game</th><th>${c.topLabel}</th><th>${c.leftLabel}</th></tr></thead><tbody>
-          ${perGame.map((x, k) => html`<tr><td>G${k + 1} ${x.g?.away?.abbr} @ ${x.g?.home?.abbr}</td><td><b>${x.top}</b></td><td><b>${x.left}</b></td></tr>`)}</tbody></table>` : ''}
-        ${d && !perGame ? html`<p class="small muted">This square wins a period when the last digit of the ${c.topLabel} score is ${topD} and the ${c.leftLabel} score is ${leftD} at the end of it.</p>` : ''}
+          <table class="table small" style="margin-bottom:.8rem"><thead><tr><th>Game</th><th>Top</th><th>Side</th></tr></thead><tbody>
+          ${perGame.map((x, k) => html`<tr><td>G${k + 1} ${x.g?.away?.abbr} @ ${x.g?.home?.abbr}</td><td>${x.L.topAbbr} <b>${x.top}</b></td><td>${x.L.leftAbbr} <b>${x.left}</b></td></tr>`)}</tbody></table>` : ''}
+        ${d && !perGame ? html`<p class="small muted">This square wins a period when the last digit of the ${L.top} score is ${topD} and the ${L.left} score is ${leftD} at the end of it.</p>` : ''}
         <div class="sheet-foot" style="flex-wrap:wrap">
           ${sq.s !== 'a' && !sq.m ? html`<button class="btn ${watched ? '' : 'btn-dark'} grow" data-watch-toggle="${i}">${watched ? 'Stop watching' : '👁 Watch this square'}</button>` : ''}
           ${sq.s === 'a' && b.accepting ? html`<button class="btn btn-primary grow" data-select="${i}">${this.selected.has(i) ? 'Remove from my picks' : 'Pick this square'}</button>` : ''}

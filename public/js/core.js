@@ -161,6 +161,21 @@ export function liveFeed(eventsUrl, pollFn, onChange) {
   return { close() { es?.close(); stopPolling(); } };
 }
 
+const TBD_TEAM = /\b(tbd|tba|champion|champions|winner|afc|nfc|home team|away team)\b/i;
+/** True once a game has real teams (not a TBD playoff/Super Bowl placeholder). */
+export function teamsDecided(g) {
+  if (!g || g.autolink) return false;
+  const ok = (t) => t && (t.name || t.abbr) && !TBD_TEAM.test(`${t.name || ''} ${t.abbr || ''}`);
+  return ok(g.home) && ok(g.away);
+}
+
+/** Axis titles: the real team names when known, otherwise the organizer's labels. */
+export function axisLabels(c, g) {
+  if (!teamsDecided(g)) return { top: c.topLabel, left: c.leftLabel, topAbbr: c.topLabel.split(' ')[0], leftAbbr: c.leftLabel.split(' ')[0], decided: false };
+  const [top, left] = c.topSide === 'home' ? [g.home, g.away] : [g.away, g.home];
+  return { top: top.name || top.abbr, left: left.name || left.abbr, topAbbr: top.abbr || top.name, leftAbbr: left.abbr || left.name, decided: true };
+}
+
 export function teamBadge(team, cls = '') {
   const logo = safeUrl(team?.logo);
   return logo
