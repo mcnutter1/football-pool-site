@@ -406,3 +406,55 @@ test('payment status is hidden by default; player tag shows only when enabled an
     db.run('UPDATE contests SET settings = ? WHERE id = ?', original, contestId);
   }
 });
+
+test('push: only real push services accepted; winners alert once, personalized for owners; dead endpoints removed', async () => {
+  const { sweepPush, setPushSender } = await import('../server/lib/push.js');
+  const keys = { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) };
+  const url = `/api/t/${T}/c/pool/push`;
+  let r = await request(app).post(url).send({ subscription: { endpoint: 'https://evil.example.com/x', keys } });
+  assert.equal(r.status, 400, 'arbitrary hosts are rejected (SSRF)');
+  r = await request(app).post(url).send({ subscription: { endpoint: 'http://fcm.googleapis.com/fcm/send/abc', keys } });
+  assert.equal(r.status, 400, 'https only');
+
+  const fan = 'https://fcm.googleapis.com/fcm/send/fan-device';
+  const owner = 'https://web.push.apple.com/owner-device';
+  assert.equal((await request(app).post(url).send({ subscription: { endpoint: fan, keys }, prefs: { results: 'all' } })).status, 200);
+  assert.equal((await request(app).post(url).send({ subscription: { endpoint: owner, keys }, prefs: { results: 'mine', final: true } })).status, 200);
+  const st = await request(app).get(`${url}?endpoint=${encodeURIComponent(owner)}`);
+  assert.equal(st.body.subscribed, true);
+  assert.equal(st.body.prefs.results, 'mine');
+
+  let finalRes = db.get('SELECT winner_order_id FROM results WHERE contest_id = ? AND winner_order_id IS NOT NULL LIMIT 1', contestId);
+  if (!finalRes) {
+    const o = db.get('SELECT order_id FROM reservations WHERE contest_id = ? AND released_at IS NULL LIMIT 1', contestId);
+    db.run("UPDATE results SET winner_order_id = ?, winner_name = 'Robert S.' WHERE contest_id = ? AND period_key = 'final'", o.order_id, contestId);
+    finalRes = { winner_order_id: o.order_id };
+  }
+  const ownerDevice = db.get('SELECT device_id FROM order_devices WHERE order_id = ?', finalRes.winner_order_id)?.device_id || 'owner-dev';
+  if (ownerDevice === 'owner-dev') db.run('INSERT INTO order_devices(order_id, device_id) VALUES (?,?)', finalRes.winner_order_id, ownerDevice);
+  db.run("UPDATE push_subscriptions SET created_at = '2000-01-01T00:00:00.000Z' WHERE contest_id = ?", contestId);
+  db.run('UPDATE push_subscriptions SET device_id = ? WHERE endpoint = ?', ownerDevice, owner);
+  db.run("UPDATE results SET verify_status = 'manual', updated_at = ?, verified_at = ? WHERE contest_id = ?", new Date().toISOString(), new Date().toISOString(), contestId);
+
+  const sent = [];
+  setPushSender(async (sub, payload) => { sent.push({ endpoint: sub.endpoint, ...JSON.parse(payload) }); });
+  await sweepPush(db);
+  const fanMsgs = sent.filter((m) => m.endpoint === fan);
+  const ownerMsgs = sent.filter((m) => m.endpoint === owner);
+  const winners = db.all("SELECT period_key FROM results WHERE contest_id = ? AND winner_order_id IS NOT NULL", contestId).length;
+  assert.ok(fanMsgs.some((m) => /wins \$/.test(m.body)), 'fans get every winner');
+  assert.ok(fanMsgs.length >= winners);
+  assert.ok(ownerMsgs.some((m) => m.title.startsWith('🏆 Your square won!')), 'owners get a personal alert');
+  assert.ok(ownerMsgs.every((m) => m.title.startsWith('🏆 Your square won!') || m.title.includes('is final')), '"mine" filters other winners');
+  assert.ok(sent.every((m) => m.url.includes('/pool')));
+
+  sent.length = 0;
+  await sweepPush(db);
+  assert.equal(sent.length, 0, 'each event is sent once');
+
+  db.run("UPDATE results SET data = json_set(data, '$.top', 99), updated_at = ? WHERE contest_id = ? AND period_key = 'q1'", new Date().toISOString(), contestId);
+  setPushSender(async (sub) => { if (sub.endpoint === fan) { const e = new Error('gone'); e.statusCode = 410; throw e; } sent.push(sub.endpoint); });
+  await sweepPush(db);
+  assert.equal(db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint = ?', fan).n, 0, 'expired endpoint removed');
+  setPushSender(async () => {});
+});

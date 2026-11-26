@@ -26,6 +26,8 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ''}
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="${esc(icon)}">
 <link rel="apple-touch-icon" href="${esc(icon)}">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${esc(fontsHref(b))}">

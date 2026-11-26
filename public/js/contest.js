@@ -3,13 +3,14 @@ import { $, api, boot, html, liveFeed, money, on, sheet, siteHeader, teamBadge, 
 import { mineHtml, payPanel } from './checkout.js';
 import { SquaresView } from './squares.js';
 import { PickemView } from './pickem.js';
+import { Alerts } from './alerts.js';
 
 const T = boot.tenant.slug;
 const C = boot.contestSlug;
 const API = `/t/${T}/c/${C}`;
 const app = $('#app');
 
-const state = { board: null, rev: -1, mine: null, tab: 'board', view: null, overlay: null };
+const state = { board: null, rev: -1, mine: null, tab: 'board', view: null, overlay: null, alerts: null };
 
 function frame(b) {
   const c = b.contest;
@@ -28,6 +29,7 @@ function frame(b) {
             <div class="quick no-print">
               <button type="button" class="quick-btn" data-action="open-info"><i aria-hidden="true">💵</i><span>Payments &amp; Payouts</span></button>
               <button type="button" class="quick-btn" data-action="open-mine"><i aria-hidden="true">★</i><span>My ${c.type === 'squares' ? 'Squares' : 'Entries'}</span><b class="count hidden" id="mine-count"></b></button>
+              <button type="button" class="quick-btn" data-action="open-alerts" id="alerts-btn"><i aria-hidden="true">🔔</i><span>Alerts</span></button>
             </div>
           </div>
         </div>
@@ -176,16 +178,22 @@ async function init() {
     state.board = b;
     state.rev = b.revision;
     frame(b);
-    const ctx = { api: API, refresh, refreshMine, setTab, get board() { return state.board; } };
+    const ctx = { api: API, refresh, refreshMine, setTab, onWatchChange: () => state.alerts?.syncWatch(), get board() { return state.board; } };
     state.view = b.contest.type === 'squares' ? new SquaresView(ctx) : new PickemView(ctx);
     render();
     refreshMine();
+    state.alerts = new Alerts({
+      apiBase: API, contest: b.contest, getWatch: () => [...(state.view.watch || [])],
+      onState: (on) => { const btn = $('#alerts-btn'); if (btn) { btn.classList.toggle('on', on); btn.querySelector('span').textContent = on ? 'Alerts on' : 'Alerts'; } },
+    });
+    state.alerts.init();
     if (boot.print) setTimeout(() => window.print(), 600);
 
     on(app, 'click', '.mobile-tabs [data-tab]', (_e, el) => { setTab(el.dataset.tab); window.scrollTo({ top: $('.mobile-tabs').offsetTop - 4, behavior: 'smooth' }); });
     on(app, 'click', '[data-action=print]', () => window.print());
     on(app, 'click', '[data-action=open-info]', () => openOverlay('info'));
     on(app, 'click', '[data-action=open-mine]', () => openOverlay('mine'));
+    on(app, 'click', '[data-action=open-alerts]', () => state.alerts.open());
     // Overlay sheets live outside #app, so delegate their actions from the document.
     const root = document.body;
     on(root, 'click', '[data-action=share]', async () => {

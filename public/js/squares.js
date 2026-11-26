@@ -227,6 +227,7 @@ export class SquaresView {
   toggleWatch(i) {
     if (this.watch.has(i)) this.watch.delete(i); else this.watch.add(i);
     this.saveWatch();
+    this.ctx.onWatchChange?.();
     if (!this.watch.size && this.dim === 'watch') this.dim = null;
     this.update(this.ctx.board);
     this.ctx.refreshMine?.();

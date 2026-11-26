@@ -12,6 +12,7 @@ import { pickemBoard } from '../lib/pickem.js';
 import { squaresBoard } from '../lib/squares.js';
 import { publicTenant } from '../lib/tenants.js';
 import { publicRoster, resolvePlayer } from '../lib/players.js';
+import { DEFAULT_PREFS, normalizeSubscription, saveSubscription, sendTest, vapidKeys } from '../lib/push.js';
 import { conflict, badRequest, notFound, makeReference, money, privacyName, v, HttpError, nowIso } from '../lib/util.js';
 
 export function loadPublic(db, req, { allowDraft = true } = {}) {
@@ -198,6 +199,37 @@ export function publicRoutes(db) {
     const { tenant, contest } = loadPublic(db, req);
     const svg = await QRCode.toString(tenantUrl(tenant.slug, `/${contest.slug}`), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     res.set({ 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' }).send(svg);
+  });
+
+  // ---------- Push notifications ----------
+  r.get('/push/key', (_req, res) => res.json({ publicKey: vapidKeys().publicKey }));
+
+  r.get('/t/:t/c/:c/push', (req, res) => {
+    const { contest } = loadPublic(db, req);
+    const endpoint = String(req.query.endpoint || '');
+    const row = endpoint && db.get('SELECT prefs, watch FROM push_subscriptions WHERE contest_id = ? AND endpoint = ?', contest.id, endpoint);
+    res.json({ subscribed: Boolean(row), prefs: row ? { ...DEFAULT_PREFS, ...JSON.parse(row.prefs) } : DEFAULT_PREFS });
+  });
+
+  r.post('/t/:t/c/:c/push', writeLimiter, (req, res) => {
+    const { contest } = loadPublic(db, req, { allowDraft: false });
+    const sub = normalizeSubscription(req.body);
+    if (db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE contest_id = ?', contest.id).n >= 5000) throw conflict('This pool has reached its alert limit');
+    saveSubscription(db, contest.id, req.deviceId, sub);
+    res.json({ ok: true, prefs: sub.prefs });
+  });
+
+  r.post('/t/:t/c/:c/push/unsubscribe', (req, res) => {
+    const { contest } = loadPublic(db, req);
+    db.run('DELETE FROM push_subscriptions WHERE contest_id = ? AND endpoint = ?', contest.id, String(req.body?.endpoint || ''));
+    res.json({ ok: true });
+  });
+
+  r.post('/t/:t/c/:c/push/test', writeLimiter, async (req, res) => {
+    const { contest } = loadPublic(db, req);
+    const row = db.get('SELECT * FROM push_subscriptions WHERE contest_id = ? AND endpoint = ? AND device_id = ?', contest.id, String(req.body?.endpoint || ''), req.deviceId);
+    if (!row) throw notFound('Turn on alerts first');
+    res.json({ ok: await sendTest(db, row, contest) });
   });
 
   r.get('/t/:t/c/:c/mine', (req, res) => {

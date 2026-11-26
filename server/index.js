@@ -5,6 +5,7 @@ import { startPoller } from './lib/games.js';
 import { startSimTicker } from './lib/sim.js';
 import { requestAllCerts } from './lib/certs.js';
 import { startVerifier } from './lib/verify.js';
+import { startPushSweeper } from './lib/push.js';
 
 const db = openDb();
 const app = createApp(db);
@@ -17,6 +18,7 @@ server.keepAliveTimeout = 65_000;
 if (config.enablePoller) startPoller(db);
 if (config.enablePoller) startVerifier(db);
 startSimTicker(db);
+startPushSweeper(db);
 requestAllCerts(db);
 
 // Purge expired sessions/tokens hourly.

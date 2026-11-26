@@ -74,6 +74,23 @@ export function createApp(db) {
   app.get('/media/:t/:file', serveMedia);
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /api/\nDisallow: /admin\n'));
   app.get('/favicon.ico', (_req, res) => res.redirect(301, '/static/img/favicon.svg'));
+  app.get('/sw.js', (_req, res) => {
+    res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+    res.sendFile(path.join(ROOT, 'public', 'sw.js'));
+  });
+  app.get('/manifest.webmanifest', (req, res) => {
+    const site = siteFor(req);
+    const tenant = site.slug ? db.get("SELECT * FROM tenants WHERE slug = ? AND status = 'active'", site.slug) : null;
+    const b = tenant ? brandingOf(tenant) : null;
+    const icon = b?.logo || '/static/img/favicon.svg';
+    res.type('application/manifest+json').set('Cache-Control', 'no-cache').send(JSON.stringify({
+      name: tenant ? tenant.name : 'TeamPoolHub',
+      short_name: (tenant ? tenant.name : 'TeamPoolHub').slice(0, 24),
+      start_url: '/', scope: '/', display: 'standalone',
+      background_color: b?.background || '#F5F7FB', theme_color: b?.dark || '#0B1220',
+      icons: [{ src: icon, sizes: 'any', type: icon.endsWith('.svg') ? 'image/svg+xml' : 'image/png', purpose: 'any' }],
+    }));
+  });
 
   // ---------- API ----------
   const api = express.Router();
