@@ -25,7 +25,7 @@ async function init() {
   const open = data.contests.filter((c) => c.status === 'open');
   const other = data.contests.filter((c) => c.status !== 'open');
   app.innerHTML = String(html`
-    ${siteHeader(data.tenant, { title: 'Football Pools', sub: data.tenant.tagline, actions: data.isAdmin ? html`<a class="btn btn-sm" href="${boot.base}/admin">⚙ <span>Admin</span></a>` : html`<a class="btn btn-sm" href="${boot.base}/login">Organizer login</a>` })}
+    ${siteHeader(data.tenant, { title: 'Football Pools', actions: data.isAdmin ? html`<a class="btn btn-sm" href="${boot.base}/admin">⚙ <span>Admin</span></a>` : html`<a class="btn btn-sm" href="${boot.base}/login">Organizer login</a>` })}
     <main id="main" class="home-wrap">
       ${!data.contests.length ? html`<div class="empty"><div class="big">🏈</div><h2>No pools yet</h2><p>Check back soon — the organizers are setting things up.</p></div>` : ''}
       ${open.length ? html`<h2 style="text-transform:uppercase">Open now</h2><div class="pool-cards">${open.map(card)}</div>` : ''}
