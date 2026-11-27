@@ -108,7 +108,7 @@ function infoSection(b) {
   return html`<div class="card"><h3 class="card-title">🏆 Payouts</h3>${payouts}</div>
     ${c.description ? html`<div class="card"><h3 class="card-title">About this pool</h3><div class="rich">${c.description}</div></div>` : ''}
     ${c.rules ? html`<div class="card"><h3 class="card-title">Rules</h3><div class="rich">${c.rules}</div></div>` : ''}
-    ${c.deadline ? html`<div class="card"><h3 class="card-title">Deadline</h3><p>Entries close ${fmtDate(c.deadline)}.</p></div>` : ''}`;
+    ${c.type === 'pickem' && c.deadline ? html`<div class="card"><h3 class="card-title">Deadline</h3><p>Entries close ${fmtDate(c.deadline)}.</p></div>` : ''}`;
 }
 
 function render() {

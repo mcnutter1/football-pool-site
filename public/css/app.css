@@ -867,3 +867,9 @@ p { margin: 0 0 .8em; }
 .chip.chip-owner { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 
 .p-proj { display: block; font-family: var(--font-body); font-size: .62rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+/* Entry deadline bar (shown while squares are on sale) */
+.deadline-bar { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin: 0 0 .6rem; padding: .55rem .8rem; border-radius: 12px; background: var(--surface); border: 1.5px solid var(--line); border-left: 5px solid var(--brand); font-size: .92rem; }
+.deadline-bar .db-icon { font-size: 1.1rem; }
+.deadline-bar .db-left { margin-left: auto; font-weight: 800; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; padding: .2rem .55rem; border-radius: 999px; background: var(--dark); color: var(--dark-ink); white-space: nowrap; }
+.deadline-bar .db-left.soon { background: #b91c1c; color: #fff; }

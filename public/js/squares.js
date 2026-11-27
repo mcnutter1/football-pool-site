@@ -17,6 +17,15 @@ const initials = (name) => {
   return (p.length > 1 ? p[0][0] + p[p.length - 1][0] : p[0].slice(0, 2)).toUpperCase();
 };
 
+function timeLeft(iso) {
+  const ms = new Date(iso) - Date.now();
+  if (ms <= 0) return 'Closed';
+  const m = Math.floor(ms / 60e3);
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  return d ? `${d}d ${h}h left` : h ? `${h}h ${m % 60}m left` : `${m || 1}m left`;
+}
+
 export class SquaresView {
   constructor(ctx) {
     this.ctx = ctx;
@@ -217,6 +226,7 @@ export class SquaresView {
       ${b.games?.length > 1 && b.accepting ? html`<p class="notice info small no-print multi-pick-note">🎯 <b>Pick once, play all ${b.games.length} games.</b> Your squares stay in the same spot on every game${b.digitsMode === 'per_game' ? ' — new numbers are drawn for each game at the entry deadline' : ' with the same numbers'}.</p>` : ''}
       ${b.games?.length > 1 && !b.accepting ? html`<label class="game-picker no-print"><span>${b.digitsByGame ? 'Numbers for' : 'Showing'}</span>
         <span class="gp-select"><select data-numgame-select aria-label="Show the numbers for game">${b.games.map((g, k) => html`<option value="${k}" ${k === gi ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' · LIVE' : g.state === 'post' ? ' · Final' : ''}</option>`)}</select></span></label>` : ''}
+      ${b.accepting && b.entryDeadline ? html`<div class="deadline-bar no-print" role="status"><span class="db-icon" aria-hidden="true">⏰</span><span>Entries close <b>${fmtDate(b.entryDeadline, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</b></span><span class="db-left ${new Date(b.entryDeadline) - Date.now() < 3600e3 ? 'soon' : ''}" data-countdown="${b.entryDeadline}">${timeLeft(b.entryDeadline)}</span></div>` : ''}
       ${b.accepting ? html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>` : ''}
       <div class="board-scroller">
         <div class="board n${n} ${c.showPlayer ? 'has-player' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
@@ -367,6 +377,15 @@ export class SquaresView {
   }
 
   bind() {
+    // Keep the "time left" chip fresh; refresh the board when the deadline passes.
+    setInterval(() => {
+      for (const el of document.querySelectorAll('[data-countdown]')) {
+        const left = new Date(el.dataset.countdown) - Date.now();
+        el.textContent = timeLeft(el.dataset.countdown);
+        el.classList.toggle('soon', left < 3600e3);
+        if (left <= 0) this.ctx.refresh?.();
+      }
+    }, 30_000);
     this.bound = true;
     const app = $('#app');
     on(app, 'click', '.square[data-i]', (_e, el) => {

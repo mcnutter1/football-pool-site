@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import QRCode from 'qrcode';
 import { config, tenantUrl } from '../config.js';
 import {
-  audit, bumpRevision, contestGames, getContest, getContestById, isAcceptingEntries, notifyContest, pickemLocked,
+  audit, bumpRevision, contestGames, entryDeadline, getContest, getContestById, isAcceptingEntries, notifyContest, pickemLocked,
 } from '../lib/contests.js';
 import { isBusy, isUniqueViolation } from '../db.js';
 import { subscribe } from '../lib/events.js';
@@ -76,6 +76,7 @@ export function buildBoard(db, tenant, contest, { deviceId, admin = false } = {}
     tenant: publicTenant(tenant),
     contest: publicContest(contest, tenant),
     accepting: acc.ok,
+    entryDeadline: entryDeadline(contest, games)?.toISOString() || null,
     acceptingReason: acc.ok ? null : acc.reason,
     roster: contest.settings.collect.player && acc.ok ? publicRoster(db, tenant.id) : [],
     serverTime: nowIso(),
