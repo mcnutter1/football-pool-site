@@ -83,7 +83,7 @@ async function dashboard() {
         <li class="${contests.some((c) => c.isDemo) ? 'done' : ''}">Test it with a simulated demo game</li>
         <li class="${contests.some((c) => c.status === 'open' && !c.isDemo) ? 'done' : ''}">Open it and share the link</li>
       </ul>
-      <div class="row"><a class="btn" href="${ROOT}/contests/new" data-link>Create a pool</a><a class="btn btn-ghost" style="--b-fg:#fff" href="${ROOT}/branding" data-link>Set up branding</a></div></div>` : ''}
+      <div class="row"><a class="btn" href="${ROOT}/contests/new" data-link>Create a pool</a><a class="btn btn-ghost" href="${ROOT}/branding" data-link>Set up branding</a></div></div>` : ''}
     <div class="page-head"><div><h1>Pools</h1><p class="muted" style="margin:0">${t.name}</p></div>
       <div class="actions"><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>＋ New pool</a></div></div>
     <div class="kpis">
