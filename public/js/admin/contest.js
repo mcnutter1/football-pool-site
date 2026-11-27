@@ -338,6 +338,7 @@ export async function contestPage(id) {
         <div class="radio-cards" style="margin-bottom:1rem">${[['venmo', 'Venmo'], ['cash', 'Cash'], ['other', 'Other']].map(([key, l]) => html`<label class="radio-card"><input type="checkbox" name="m_${key}" ${p.methods.includes(key) ? 'checked' : ''}>${l}</label>`)}</div>
         <div class="grid-2" style="align-items:start">
           <div><label class="field"><span>Venmo handle</span><div class="input-prefix"><b>@</b><input name="venmo_handle" value="${p.venmo_handle}" maxlength="40"></div></label>
+            <label class="field"><span>Last 4 of the Venmo phone number</span><input name="venmo_last4" value="${p.venmo_last4 || ''}" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="1234" style="max-width:8rem"><span class="hint">Venmo sometimes asks payers to confirm this before sending. Shown on the payment screen.</span></label>
             <div class="field"><span class="label">Venmo QR code</span><div class="logo-drop">${qr ? html`<img src="${qr}" alt="Venmo QR">` : p.venmo_handle ? html`<img src="/api/t/${T}/c/${k.slug}/venmo-qr.svg" alt="Generated Venmo QR" style="background:#fff">` : html`<div class="qr-placeholder" style="width:96px;height:80px;display:grid;place-items:center;border-radius:8px">None</div>`}
               <div class="stack" style="flex:1"><input type="file" accept="image/png,image/jpeg,image/webp" data-upload="qr"><span class="hint">${qr ? 'Using your uploaded code.' : p.venmo_handle ? html`<b>Generated automatically</b> from @${p.venmo_handle}. Optional: upload your own Venmo code instead.` : 'Add your Venmo handle and a QR code is generated for you.'}</span></div></div></div></div>
           <div><label class="field"><span>Cash instructions</span><textarea name="cash_instructions" maxlength="1000">${p.cash_instructions}</textarea></label>
@@ -363,7 +364,7 @@ export async function contestPage(id) {
     const s = {
       subtitle: e.subtitle.value, description: e.description.value, rules: e.rules.value, price_cents: Math.round(Number(e.price.value || 0) * 100),
       deadline: local(e.deadline.value), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: '', notify_user_ids: [...f.querySelectorAll('[data-notify]:checked')].map((x) => Number(x.value)),
-      payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
+      payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_last4: e.venmo_last4.value.trim(), venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
       collect: { phone: e.c_phone.checked, player: e.c_player.checked, player_label: e.player_label.value, email: e.c_email.value },
       privacy_notice: e.privacy_notice.value,
     };

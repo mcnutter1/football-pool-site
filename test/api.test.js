@@ -552,3 +552,13 @@ test('venmo QR is generated from the pool handle with amount and memo', async ()
   assert.match(String(r.body || r.text), /<svg/);
   assert.equal((await request(app).get(`/api/t/${T}/c/lockoff/venmo-qr.svg`)).status, 404, 'no handle, no code');
 });
+
+test('venmo phone last-4 is validated, stored and shown to payers', async () => {
+  const patch = (last4) => agent.patch(`/api/admin/t/${T}/c/${contestId}`).set('x-csrf-token', csrf).send({ settings: { payment: { venmo_last4: last4 } } });
+  assert.equal((await patch('12a')).status, 400);
+  assert.equal((await patch('12345')).status, 400);
+  assert.equal((await patch('4821')).status, 200);
+  const b = (await request(app).get(`/api/t/${T}/c/pool`)).body;
+  assert.equal(b.contest.payment.venmoLast4, '4821');
+  assert.equal((await patch('')).status, 200, 'can be cleared');
+});

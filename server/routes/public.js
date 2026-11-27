@@ -50,6 +50,7 @@ export function publicContest(contest, tenant) {
     payment: {
       methods: s.payment.methods,
       venmoHandle: s.payment.venmo_handle,
+      venmoLast4: s.payment.venmo_last4 || '',
       venmoQr: s.payment.venmo_qr,
       cashInstructions: s.payment.cash_instructions,
       otherLabel: s.payment.other_label,
@@ -138,7 +139,7 @@ async function sendReceipt(db, tenant, contest, order) {
     ? `Square${p.squares.length > 1 ? 's' : ''}: ${p.squares.map((x) => `#${x.number}`).join(', ')}`
     : `Entry: ${p.entries.map((e) => e.name).join(', ')}`;
   const pay = order.payment_method === 'venmo'
-    ? `Pay with Venmo: @${s.payment.venmo_handle}\nMemo: ${p.memo}`
+    ? `Pay with Venmo: @${s.payment.venmo_handle}\nMemo: ${p.memo}${s.payment.venmo_last4 ? `\nIf Venmo asks to confirm, the last 4 digits of their phone are ${s.payment.venmo_last4}.` : ''}`
     : order.payment_method === 'cash' ? `Cash: ${s.payment.cash_instructions || 'Give cash to a team organizer.'}`
       : `${s.payment.other_label || 'Payment'}: ${s.payment.other_instructions}`;
   if (order.email) {

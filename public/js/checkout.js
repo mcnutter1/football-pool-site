@@ -94,6 +94,7 @@ export function payInstructions(c, method, cents, memo) {
     return html`<div class="center">
       ${qr ? html`<div class="qr-box"><img src="${qr}" alt="Venmo QR code for @${p.venmoHandle}"></div>` : html`<div class="qr-box qr-placeholder">Venmo QR code<br>not uploaded yet</div>`}
       ${p.venmoHandle ? html`<a class="venmo-handle" href="${venmoLink(p.venmoHandle, cents, memo || '')}" target="_blank" rel="noopener" title="Pay @${p.venmoHandle} in Venmo">@${p.venmoHandle} <span aria-hidden="true">↗</span></a>` : ''}
+      ${p.venmoLast4 ? html`<p class="venmo-last4">If Venmo asks to confirm, the last 4 digits of the phone number are <b class="mono">${p.venmoLast4}</b></p>` : ''}
       ${memo ? html`<p class="small" style="margin:.5rem 0">Memo: <b class="mono">${memo}</b></p>` : ''}
       ${p.venmoHandle && cents ? html`<a class="btn btn-primary btn-block" style="--b-bg:#008CFF;--b-bd:#008CFF;--b-fg:#fff" href="${venmoLink(p.venmoHandle, cents, memo || '')}" target="_blank" rel="noopener">Open Venmo · ${money(cents)}</a>` : ''}
     </div>`;

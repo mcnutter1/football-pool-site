@@ -21,7 +21,7 @@ const common = () => ({
   show_names: true,
   show_paid: false,
   show_player: false,
-  payment: { methods: ['venmo', 'cash'], venmo_handle: '', venmo_qr: null, cash_instructions: '', other_label: '', other_instructions: '' },
+  payment: { methods: ['venmo', 'cash'], venmo_handle: '', venmo_last4: '', venmo_qr: null, cash_instructions: '', other_label: '', other_instructions: '' },
   collect: { phone: true, player: true, player_label: "Player's last name", email: 'optional' },
   privacy_notice: DEFAULT_PRIVACY,
   notify_admin_email: '',
@@ -84,12 +84,14 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
   out.payment = {
     methods,
     venmo_handle: v.str(p.venmo_handle, 'Venmo handle', { max: 40 }).replace(/^@/, ''),
+    venmo_last4: String(p.venmo_last4 ?? '').replace(/\D/g, ''),
     venmo_qr: typeof p.venmo_qr === 'string' && /^\/media\/t\d+\/[A-Za-z0-9_-]+\.(png|jpg|gif|webp)$/.test(p.venmo_qr) ? p.venmo_qr : null,
     cash_instructions: v.text(p.cash_instructions, 'Cash instructions', 1000),
     other_label: v.str(p.other_label, 'Other payment label', { max: 40 }),
     other_instructions: v.text(p.other_instructions, 'Other payment instructions', 1000),
   };
   if (out.payment.venmo_handle && !/^[A-Za-z0-9_-]{2,40}$/.test(out.payment.venmo_handle)) throw badRequest('Venmo handle may only contain letters, numbers, - and _');
+  if (out.payment.venmo_last4 && !/^\d{4}$/.test(out.payment.venmo_last4)) throw badRequest('Venmo phone digits must be exactly the last 4 digits');
 
   const c = s.collect || {};
   out.collect = {

@@ -873,3 +873,6 @@ p { margin: 0 0 .8em; }
 .deadline-bar .db-icon { font-size: 1.1rem; }
 .deadline-bar .db-left { margin-left: auto; font-weight: 800; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; padding: .2rem .55rem; border-radius: 999px; background: var(--dark); color: var(--dark-ink); white-space: nowrap; }
 .deadline-bar .db-left.soon { background: #b91c1c; color: #fff; }
+
+.venmo-last4 { margin: .5rem auto; padding: .45rem .7rem; max-width: 28rem; border-radius: 10px; background: #E8F4FF; color: #00468B; font-size: .85rem; text-align: center; }
+.venmo-last4 b { font-size: 1.05rem; letter-spacing: .12em; }

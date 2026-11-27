@@ -111,7 +111,7 @@ export function wizard() {
     custom: null,
     useCustom: false,
     d: { title: '', slug: '', subtitle: ctx.info.tenant.tagline ? `${ctx.info.tenant.tagline} Fundraiser` : '', price: '', max: 10, top_label: '', left_label: '', top_side: 'away', pool_percent: 50, periods: PRESETS[0].p, unsold: 'rollover', places: [60, 30, 10], tiebreaker: true },
-    pay: { methods: ['venmo', 'cash'], venmo_handle: '', cash_instructions: '', other_label: '', other_instructions: '', phone: true, player: true, player_label: "Player's last name", email: 'optional' },
+    pay: { methods: ['venmo', 'cash'], venmo_handle: '', venmo_last4: '', cash_instructions: '', other_label: '', other_instructions: '', phone: true, player: true, player_label: "Player's last name", email: 'optional' },
   };
   const isSquares = () => s.type.startsWith('squares');
   const steps = ['Type', 'Game', 'Details', 'Payments', 'Review'];
@@ -248,7 +248,8 @@ export function wizard() {
     const p = s.pay;
     return html`<h3 class="card-title">How will people pay?</h3>
       <div class="radio-cards" style="margin-bottom:1rem">${[['venmo', 'Venmo'], ['cash', 'Cash'], ['other', 'Other (Zelle, PayPal…)']].map(([k, l]) => html`<label class="radio-card"><input type="checkbox" name="m_${k}" ${p.methods.includes(k) ? 'checked' : ''}>${l}</label>`)}</div>
-      <label class="field"><span>Venmo handle</span><div class="input-prefix"><b>@</b><input name="venmo_handle" value="${p.venmo_handle}" maxlength="40" placeholder="Redbirds-8U"></div><span class="hint">You can upload your Venmo QR code after creating the pool.</span></label>
+      <label class="field"><span>Venmo handle</span><div class="input-prefix"><b>@</b><input name="venmo_handle" value="${p.venmo_handle}" maxlength="40" placeholder="Redbirds-8U"></div><span class="hint">A Venmo QR code is generated from your handle automatically.</span></label>
+      <label class="field"><span>Last 4 of the Venmo phone number</span><input name="venmo_last4" value="${p.venmo_last4 || ''}" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="1234" style="max-width:8rem"><span class="hint">Venmo sometimes asks payers to confirm this.</span></label>
       <label class="field"><span>Cash instructions</span><textarea name="cash_instructions" maxlength="1000" placeholder="Hand cash to Coach Mike at practice (Tues/Thurs).">${p.cash_instructions}</textarea></label>
       <div class="grid-2"><label class="field"><span>Other method name</span><input name="other_label" value="${p.other_label}" maxlength="40" placeholder="Zelle"></label>
         <label class="field"><span>Other instructions</span><input name="other_instructions" value="${p.other_instructions}" maxlength="1000" placeholder="Send to treasurer@team.org"></label></div>
@@ -295,7 +296,7 @@ export function wizard() {
     if (s.step === 3) {
       const p = s.pay;
       p.methods = ['venmo', 'cash', 'other'].filter((k) => f.elements[`m_${k}`].checked);
-      Object.assign(p, { venmo_handle: val('venmo_handle').replace(/^@/, ''), cash_instructions: val('cash_instructions'), other_label: val('other_label'), other_instructions: val('other_instructions'), phone: f.c_phone.checked, player: f.c_player.checked, player_label: val('player_label'), email: val('c_email') });
+      Object.assign(p, { venmo_handle: val('venmo_handle').replace(/^@/, ''), venmo_last4: (val('venmo_last4') || '').trim(), cash_instructions: val('cash_instructions'), other_label: val('other_label'), other_instructions: val('other_instructions'), phone: f.c_phone.checked, player: f.c_player.checked, player_label: val('player_label'), email: val('c_email') });
     }
   };
 
@@ -322,6 +323,7 @@ export function wizard() {
     if (s.step === 3) {
       if (!s.pay.methods.length) throw new Error('Choose at least one payment method');
       if (s.pay.methods.includes('venmo') && !s.pay.venmo_handle && !s.demo) throw new Error('Add your Venmo handle (or uncheck Venmo)');
+      if (s.pay.venmo_last4 && !/^\d{4}$/.test(s.pay.venmo_last4)) throw new Error('Venmo phone digits must be exactly 4 numbers');
     }
   };
 
@@ -331,7 +333,7 @@ export function wizard() {
     const settings = {
       subtitle: d.subtitle, price_cents: Math.round(Number(d.price) * 100),
       deadline: !s.demo && d.deadline ? new Date(d.deadline).toISOString() : null,
-      payment: { methods: s.pay.methods, venmo_handle: s.pay.venmo_handle, cash_instructions: s.pay.cash_instructions, other_label: s.pay.other_label, other_instructions: s.pay.other_instructions },
+      payment: { methods: s.pay.methods, venmo_handle: s.pay.venmo_handle, venmo_last4: s.pay.venmo_last4, cash_instructions: s.pay.cash_instructions, other_label: s.pay.other_label, other_instructions: s.pay.other_instructions },
       collect: { phone: s.pay.phone, player: s.pay.player, player_label: s.pay.player_label, email: s.pay.email },
     };
     if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, digits_mode: d.digits_mode === 'per_game' && s.games.length > 1 ? 'per_game' : 'same', payouts: { mode: 'percent', basis: 'full', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
