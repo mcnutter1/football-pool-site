@@ -202,9 +202,17 @@ export function wizard() {
     });
   };
 
+  const toLocal = (iso) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+  const suggestedDeadline = () => {
+    const starts = s.useCustom ? [s.custom?.start ? new Date(s.custom.start).toISOString() : null] : s.games.map((g) => g.startTime);
+    const first = starts.filter(Boolean).sort()[0];
+    return first ? toLocal(new Date(new Date(first).getTime() - 3600e3).toISOString()) : '';
+  };
+
   const stepDetails = () => {
     autoTitles();
     const d = s.d;
+    if (!d.deadline) d.deadline = suggestedDeadline();
     return html`<h3 class="card-title">Details & payouts</h3>
       <div class="grid-2">
         <label class="field"><span>Pool name</span><input name="title" value="${d.title}" required maxlength="80"></label>
@@ -214,6 +222,7 @@ export function wizard() {
       <div class="grid-3">
         <label class="field"><span>Price per ${isSquares() ? 'square' : 'entry'}</span><div class="input-prefix"><b>$</b><input name="price" type="number" inputmode="decimal" min="0" step="0.01" value="${d.price}" required placeholder="10"></div></label>
         ${isSquares() ? html`<label class="field"><span>Max squares per checkout</span><input name="max" type="number" min="1" max="100" value="${d.max}"></label>` : ''}
+        ${s.demo ? '' : html`<label class="field"><span>Entry deadline</span><input name="deadline" type="datetime-local" value="${d.deadline}" required><span class="hint">Entries stop${isSquares() ? ' and the numbers are drawn' : ''} at this time. Default: 1 hour before kickoff.</span></label>`}
         <label class="field"><span>Prize pool (% of money in)</span><select name="pool_percent">${[100, 90, 80, 75, 70, 60, 50, 40, 25].map((p) => html`<option value="${p}" ${Number(d.pool_percent) === p ? 'selected' : ''}>${p}% to winners · ${100 - p}% to team</option>`)}</select></label>
       </div>
       ${isSquares() ? html`
@@ -273,7 +282,7 @@ export function wizard() {
       s.custom = { name: val('c_name') || '', start: val('c_start') || '', away: val('c_away') || '', home: val('c_home') || '', autolink: s.custom?.autolink };
     }
     if (s.step === 2) {
-      Object.assign(d, { title: val('title'), slug: val('slug'), subtitle: val('subtitle'), price: val('price'), pool_percent: Number(val('pool_percent')) });
+      Object.assign(d, { title: val('title'), slug: val('slug'), subtitle: val('subtitle'), price: val('price'), pool_percent: Number(val('pool_percent')), deadline: val('deadline') ?? d.deadline });
       if (isSquares()) {
         Object.assign(d, { max: Number(val('max')), top_label: val('top_label'), left_label: val('left_label'), top_side: val('top_side'), unsold: val('unsold'), digits_mode: val('digits_mode') || d.digits_mode || 'same' });
         d.periods = { q1: Number(val('p_q1')), q2: Number(val('p_q2')), q3: Number(val('p_q3')), final: Number(val('p_final')) };
@@ -300,6 +309,8 @@ export function wizard() {
     if (s.step === 2) {
       if (!s.d.title) throw new Error('Give your pool a name');
       if (s.d.price === '' || Number(s.d.price) < 0) throw new Error('Enter a price (0 for free)');
+      if (!s.demo && !s.d.deadline) throw new Error('Set an entry deadline — entries stop and numbers are drawn then');
+      if (!s.demo && new Date(s.d.deadline) <= new Date()) throw new Error('The entry deadline must be in the future');
       if (isSquares()) {
         const sum = Object.values(s.d.periods).reduce((a, b) => a + b, 0);
         if (sum !== 100) throw new Error(`Quarter payouts must add up to 100% (now ${sum}%)`);
@@ -319,6 +330,7 @@ export function wizard() {
     const type = isSquares() ? 'squares' : 'pickem';
     const settings = {
       subtitle: d.subtitle, price_cents: Math.round(Number(d.price) * 100),
+      deadline: !s.demo && d.deadline ? new Date(d.deadline).toISOString() : null,
       payment: { methods: s.pay.methods, venmo_handle: s.pay.venmo_handle, cash_instructions: s.pay.cash_instructions, other_label: s.pay.other_label, other_instructions: s.pay.other_instructions },
       collect: { phone: s.pay.phone, player: s.pay.player, player_label: s.pay.player_label, email: s.pay.email },
     };

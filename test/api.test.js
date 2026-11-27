@@ -22,6 +22,7 @@ let agent;
 let csrf;
 let contestId;
 const T = 'testteam';
+const FUTURE_DL = new Date(Date.now() + 7 * 864e5).toISOString();
 
 async function signup(a, email, slug) {
   const r = await a.post('/api/auth/signup').send({ name: 'Pat Organizer', email, password: 'correct-horse-1', orgName: 'Test Team', slug });
@@ -36,7 +37,7 @@ before(async () => {
   csrf = await signup(agent, 'owner@example.com', T);
   const r = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
     type: 'squares', title: 'Test Pool', slug: 'pool',
-    settings: { price_cents: 1000, show_paid: true, top_label: 'NFC', left_label: 'AFC', payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
+    settings: { deadline: FUTURE_DL, price_cents: 1000, show_paid: true, top_label: 'NFC', left_label: 'AFC', payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
     games: [{ provider: 'manual', name: 'Big Game', home: { name: 'AFC Champ' }, away: { name: 'NFC Champ' } }],
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -265,7 +266,7 @@ test('roster: pick a player on entry, edits sync to open pools, removal keeps hi
   const jake = players.find((p) => p.first_name === 'Jake');
 
   const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
-    type: 'squares', title: 'Roster Pool', slug: 'roster', settings: { price_cents: 500, payment: { methods: ['cash'] } },
+    type: 'squares', title: 'Roster Pool', slug: 'roster', settings: { deadline: FUTURE_DL, price_cents: 500, payment: { methods: ['cash'] } },
     games: [{ provider: 'manual', home: { name: 'A' }, away: { name: 'B' } }],
   });
   await agent.post(`/api/admin/t/${T}/c/${c.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
@@ -307,7 +308,7 @@ test('multi-game squares: one board, pool split per game, final only after every
   assert.ok(res.periods.filter((p) => p.gameIndex === 2).every((p) => !p.complete));
 
   const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
-    type: 'squares', title: 'Thanksgiving Squares', slug: 'tday', settings: { price_cents: 500, payment: { methods: ['cash'] } },
+    type: 'squares', title: 'Thanksgiving Squares', slug: 'tday', settings: { deadline: FUTURE_DL, price_cents: 500, payment: { methods: ['cash'] } },
     games: [1, 2, 3].map((k) => ({ provider: 'manual', name: `Game ${k}`, home: { name: `Home ${k}` }, away: { name: `Away ${k}` } })),
   });
   assert.equal(c.status, 201, JSON.stringify(c.body));
@@ -325,7 +326,7 @@ test('multi-game squares: one board, pool split per game, final only after every
 
 test('TBD game with autolink is stored and exposed to admins', async () => {
   const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
-    type: 'squares', title: 'Super Bowl Pool', slug: 'sb', settings: { price_cents: 1000, top_label: 'NFC CHAMPIONS', left_label: 'AFC CHAMPIONS', payment: { methods: ['cash'] } },
+    type: 'squares', title: 'Super Bowl Pool', slug: 'sb', settings: { deadline: FUTURE_DL, price_cents: 1000, top_label: 'NFC CHAMPIONS', left_label: 'AFC CHAMPIONS', payment: { methods: ['cash'] } },
     games: [{ provider: 'manual', name: 'Super Bowl', startTime: '2027-02-14T23:30:00Z', away: { name: 'NFC Champion' }, home: { name: 'AFC Champion' }, autolink: { league: 'nfl', seasontype: 3, week: 5 } }],
   });
   assert.equal(c.status, 201, JSON.stringify(c.body));
@@ -459,40 +460,53 @@ test('push: only real push services accepted; winners alert once, personalized f
   setPushSender(async () => {});
 });
 
-test('auto-lock: entries stop inside the lock window, pool locks with numbers drawn, organizer can reopen', async () => {
-  const { autoLockOnce } = await import('../server/lib/games.js');
+test('entry deadline is required, locks entries and draws numbers once (never redraws)', async () => {
+  const { enforceDeadlines } = await import('../server/lib/games.js');
   const kickoff = new Date(Date.now() + 30 * 60e3).toISOString();
-  const mk = async (slug, lockMinutes) => {
-    const r = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
-      type: 'squares', title: `Lock ${slug}`, slug,
-      settings: { price_cents: 500, lock_minutes: lockMinutes, payment: { methods: ['cash'] } },
-      games: [{ provider: 'manual', name: 'Soon', startTime: kickoff, home: { name: 'Home FC', abbr: 'HOM' }, away: { name: 'Away FC', abbr: 'AWY' } }],
-    });
-    assert.equal(r.status, 201, JSON.stringify(r.body));
-    await agent.post(`/api/admin/t/${T}/c/${r.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
-    return r.body.contest.id;
-  };
-  const lockedId = await mk('lock60', 60);
-  const offId = await mk('lockoff', 0);
-  const buy = (slug) => request(app).post(`/api/t/${T}/c/${slug}/reservations`).send({ ...person, paymentMethod: 'cash', squares: [5] });
+  const create = (slug, settings, game = {}) => agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: `DL ${slug}`, slug, settings: { price_cents: 500, payment: { methods: ['cash'] }, ...settings },
+    games: [{ provider: 'manual', name: 'Soon', home: { name: 'Home FC', abbr: 'HOM' }, away: { name: 'Away FC', abbr: 'AWY' }, ...game }],
+  });
+  assert.equal((await create('nodl', {})).status, 400, 'no deadline and no kickoff → rejected');
+  const auto = await create('autodl', {}, { startTime: kickoff });
+  assert.equal(auto.status, 201);
+  assert.equal(new Date(auto.body.contest.settings.deadline).getTime(), new Date(kickoff).getTime() - 3600e3, 'defaults to 1 hour before kickoff');
 
-  assert.equal((await buy('lock60')).status, 409, 'kickoff within 60 min: entries refused immediately');
-  assert.equal((await buy('lockoff')).status, 201, 'lock window 0 = never auto-locks');
+  const open = (id) => agent.post(`/api/admin/t/${T}/c/${id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  assert.equal((await open(auto.body.contest.id)).status, 400, 'cannot open once the deadline has passed');
 
-  const locked = autoLockOnce(db);
-  assert.ok(locked.includes(lockedId));
-  assert.ok(!locked.includes(offId));
-  const c = db.get('SELECT status, settings FROM contests WHERE id = ?', lockedId);
-  assert.equal(c.status, 'closed');
-  const s = JSON.parse(c.settings);
-  assert.ok(s.digits?.published_at, 'numbers drawn so the pool is ready to play');
-  assert.deepEqual([...s.digits.top].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.ok(db.get("SELECT 1 FROM audit_log WHERE contest_id = ? AND action = 'auto_locked'", lockedId));
-  assert.equal(autoLockOnce(db).length, 0, 'locks once');
+  const soon = new Date(Date.now() + 60e3).toISOString();
+  const c = await create('lockoff', { deadline: soon }, { startTime: kickoff });
+  const id = c.body.contest.id;
+  assert.equal((await open(id)).status, 200);
+  const buy = (sq) => request(app).post(`/api/t/${T}/c/lockoff/reservations`).send({ ...person, paymentMethod: 'cash', squares: [sq] });
+  assert.equal((await buy(5)).status, 201);
 
-  await agent.post(`/api/admin/t/${T}/c/${lockedId}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
-  assert.equal((await buy('lock60')).status, 201, 'organizer override after auto-lock is respected');
-  assert.equal(autoLockOnce(db).length, 0, 'and it is not re-locked');
+  db.run('UPDATE contests SET settings = json_set(settings, ?, ?) WHERE id = ?', '$.deadline', new Date(Date.now() - 1000).toISOString(), id);
+  assert.equal((await buy(6)).status, 409, 'entries refused right at the deadline');
+  assert.ok(enforceDeadlines(db).includes(id));
+  let row = db.get('SELECT status, settings FROM contests WHERE id = ?', id);
+  assert.equal(row.status, 'closed');
+  const drawn = JSON.parse(row.settings).digits;
+  assert.ok(drawn?.published_at, 'numbers auto-drawn at the deadline');
+  assert.ok(db.get("SELECT 1 FROM audit_log WHERE contest_id = ? AND action = 'deadline_reached'", id));
+  assert.equal(enforceDeadlines(db).length, 0, 'nothing left to do');
+  assert.equal((await open(id)).status, 400, 'reopening needs a later deadline');
+  row = db.get('SELECT settings FROM contests WHERE id = ?', id);
+  assert.deepEqual(JSON.parse(row.settings).digits, drawn, 'numbers are never redrawn');
+
+  // Admin locked early without drawing: numbers still get drawn at the deadline, once.
+  const manual = await create('manualdl', { deadline: soon }, { startTime: kickoff });
+  const mid = manual.body.contest.id;
+  await open(mid);
+  await agent.post(`/api/admin/t/${T}/c/${mid}/status`).set('x-csrf-token', csrf).send({ status: 'closed' });
+  assert.equal(enforceDeadlines(db).includes(mid), false, 'not before the deadline');
+  db.run('UPDATE contests SET settings = json_set(settings, ?, ?) WHERE id = ?', '$.deadline', new Date(Date.now() - 1000).toISOString(), mid);
+  assert.ok(enforceDeadlines(db).includes(mid));
+  assert.ok(JSON.parse(db.get('SELECT settings FROM contests WHERE id = ?', mid).settings).digits?.published_at);
+
+  // Move lockoff's deadline back out so later tests can buy squares in it.
+  db.run("UPDATE contests SET status = 'open', settings = json_set(settings, '$.deadline', ?) WHERE id = ?", FUTURE_DL, id);
 });
 
 test('new-entry emails go to the selected team admins only', async () => {

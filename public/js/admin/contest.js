@@ -115,7 +115,7 @@ export async function contestPage(id) {
         <div class="small"><b>${axisLabels(st.data.board.contest, st.data.board.game).left}:</b> <span class="mono">${d.left.join(' ')}</span></div></div>`;
     }
     return html`<div class="card" style="margin-bottom:1rem"><div class="row between"><div><h3 class="card-title" style="margin:0">🎲 Numbers not drawn yet</h3>
-      <p class="small muted" style="margin:.25rem 0 0">Numbers are drawn automatically when entries lock (or draw them yourself after locking). Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
+      <p class="small muted" style="margin:.25rem 0 0">Numbers are drawn automatically at the entry deadline${c().settings.deadline ? ` (${fmtDate(c().settings.deadline)})` : ''} — or lock entries and draw them yourself. Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
       <button class="btn btn-primary" data-action="digits">Draw numbers</button></div></div>`;
   }
 
@@ -288,7 +288,9 @@ export async function contestPage(id) {
     const s = k.settings;
     const p = s.payment;
     const qr = safeUrl(p.venmo_qr);
-    const dl = s.deadline ? new Date(new Date(s.deadline).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    const firstKick = st.data.games.map((g) => g.startTime).filter(Boolean).sort()[0];
+    const dlIso = s.deadline || (firstKick ? new Date(new Date(firstKick).getTime() - 3600e3).toISOString() : '');
+    const dl = dlIso ? new Date(new Date(dlIso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
     return html`<form id="settings-form" class="stack" novalidate>
       <div class="card"><h3 class="card-title">Basics</h3>
         <div class="grid-2"><label class="field"><span>Pool name</span><input name="title" value="${k.title}" required maxlength="80"></label>
@@ -297,8 +299,7 @@ export async function contestPage(id) {
         <label class="field"><span>Description</span><textarea name="description" maxlength="4000" placeholder="Tell families what the fundraiser supports.">${s.description}</textarea></label>
         <label class="field"><span>Rules</span><textarea name="rules" maxlength="6000" placeholder="Any extra rules or notes.">${s.rules}</textarea></label>
         <div class="grid-3"><label class="field"><span>Price</span><div class="input-prefix"><b>$</b><input name="price" type="number" step="0.01" min="0" value="${(s.price_cents / 100).toFixed(2)}"></div></label>
-          <label class="field"><span>Entry deadline (optional)</span><input name="deadline" type="datetime-local" value="${dl}"></label>
-          <label class="field"><span>Auto-lock before kickoff</span><div class="input-suffix"><input name="lock_minutes" type="number" min="0" max="1440" step="5" value="${s.lock_minutes ?? 60}"><b>min</b></div><span class="hint">Entries lock this many minutes before the first game${isSq() ? ' and the numbers are drawn automatically' : ''}. 0 = off.</span></label>
+          <label class="field"><span>Entry deadline</span><input name="deadline" type="datetime-local" value="${dl}" ${k.isDemo ? '' : 'required'}><span class="hint">Entries lock${isSq() ? ' and the numbers are drawn (if you haven’t already)' : ''} at this time.${!s.deadline && dl ? ' Suggested: 1 hour before kickoff.' : ''}</span></label>
 </div>
         ${notifyField(s)}
         <label class="check"><input type="checkbox" name="show_names" ${s.show_names ? 'checked' : ''}> Show first name + last initial on the public board (otherwise "Taken")</label>
@@ -356,7 +357,7 @@ export async function contestPage(id) {
     const local = (v) => (v ? new Date(v).toISOString() : null);
     const s = {
       subtitle: e.subtitle.value, description: e.description.value, rules: e.rules.value, price_cents: Math.round(Number(e.price.value || 0) * 100),
-      deadline: local(e.deadline.value), lock_minutes: Number(e.lock_minutes.value || 0), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: '', notify_user_ids: [...f.querySelectorAll('[data-notify]:checked')].map((x) => Number(x.value)),
+      deadline: local(e.deadline.value), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: '', notify_user_ids: [...f.querySelectorAll('[data-notify]:checked')].map((x) => Number(x.value)),
       payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
       collect: { phone: e.c_phone.checked, player: e.c_player.checked, player_label: e.player_label.value, email: e.c_email.value },
       privacy_notice: e.privacy_notice.value,

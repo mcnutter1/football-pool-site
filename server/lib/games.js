@@ -1,5 +1,5 @@
 import { config, tenantUrl } from '../config.js';
-import { audit, autoLockAt, bumpRevision, contestGames, getContestById, notifyContest, saveSettings } from './contests.js';
+import { audit, entryDeadline, bumpRevision, contestGames, getContestById, notifyContest, saveSettings } from './contests.js';
 import { scoreboard, eventById, easternDate, nflConference } from './espn.js';
 import { sendMail } from './mailer.js';
 import { computePickem, loadEntries, syncPickemResults } from './pickem.js';
@@ -153,33 +153,33 @@ export async function pollOnce(db, { force = false, contestId = null } = {}) {
   return updated;
 }
 
-/** Lock open pools once kickoff is inside their lock window, and draw squares numbers so they're ready to play. */
-export function autoLockOnce(db) {
-  const locked = [];
-  for (const row of db.all("SELECT id FROM contests WHERE status = 'open' AND is_demo = 0")) {
+/** At the entry deadline: lock open pools and draw squares numbers if the organizer hasn't. Drawn numbers are never redrawn. */
+export function enforceDeadlines(db) {
+  const changed = [];
+  for (const row of db.all("SELECT id FROM contests WHERE status IN ('open','closed') AND is_demo = 0")) {
     const contest = getContestById(db, row.id);
-    if (contest.settings.auto_locked_at) continue;
     const games = contestGames(db, contest.id);
-    const at = autoLockAt(contest, games);
-    if (!at || at > new Date()) continue;
+    const dl = entryDeadline(contest, games);
+    if (!dl || dl > new Date()) continue;
+    if (contest.status !== 'open' && (contest.type !== 'squares' || contest.settings.digits?.published_at)) continue;
     const rev = db.tx(() => {
       const fresh = getContestById(db, contest.id);
-      if (fresh.status !== 'open' || fresh.settings.auto_locked_at) return null;
-      const settings = { ...fresh.settings, auto_locked_at: nowIso() };
-      const drew = fresh.type === 'squares' && !settings.digits?.published_at;
-      if (drew) settings.digits = drawDigits(settings, games);
-      saveSettings(db, fresh.id, settings);
-      db.run("UPDATE contests SET status = 'closed', updated_at = ? WHERE id = ?", nowIso(), fresh.id);
-      audit(db, { tenantId: fresh.tenant_id, contestId: fresh.id, actor: 'system', action: 'auto_locked', details: { minutesBefore: settings.lock_minutes, kickoff: games.map((g) => g.startTime).filter(Boolean).sort()[0], digitsDrawn: drew } });
-      if (drew) audit(db, { tenantId: fresh.tenant_id, contestId: fresh.id, actor: 'system', action: 'digits_published', details: settings.digits });
+      const lock = fresh.status === 'open';
+      const draw = fresh.type === 'squares' && !fresh.settings.digits?.published_at && ['open', 'closed'].includes(fresh.status);
+      if (!lock && !draw) return null;
+      if (draw) saveSettings(db, fresh.id, { ...fresh.settings, digits: drawDigits(fresh.settings, games) });
+      if (lock) db.run("UPDATE contests SET status = 'closed', updated_at = ? WHERE id = ?", nowIso(), fresh.id);
+      const after = getContestById(db, fresh.id);
+      audit(db, { tenantId: fresh.tenant_id, contestId: fresh.id, actor: 'system', action: 'deadline_reached', details: { deadline: dl.toISOString(), locked: lock, digitsDrawn: draw } });
+      if (draw) audit(db, { tenantId: fresh.tenant_id, contestId: fresh.id, actor: 'system', action: 'digits_published', details: after.settings.digits });
       return bumpRevision(db, fresh.id);
     });
     if (rev == null) continue;
     notifyContest(contest.id, rev);
     afterGameChange(db, contest.id);
-    locked.push(contest.id);
+    changed.push(contest.id);
   }
-  return locked;
+  return changed;
 }
 
 export function startPoller(db) {
@@ -187,7 +187,7 @@ export function startPoller(db) {
   const t = setInterval(() => {
     pollOnce(db).catch((e) => console.error('[poll]', e));
     autoLinkOnce(db).catch((e) => console.error('[autolink]', e));
-    if (ticks++ % 6 === 0) { try { autoLockOnce(db); } catch (e) { console.error('[autolock]', e); } }
+    if (ticks++ % 6 === 0) { try { enforceDeadlines(db); } catch (e) { console.error('[deadlines]', e); } }
   }, 5000);
   t.unref();
   return t;

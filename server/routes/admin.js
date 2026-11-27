@@ -2,7 +2,7 @@ import express from 'express';
 import { apexUrl, config, tenantUrl } from '../config.js';
 import { requireAuth, requireCsrf, requireTenantMember } from '../lib/auth.js';
 import {
-  audit, bumpRevision, contestGames, defaultSettings, getContestById, hydrateContest, normalizeSettings, notifyContest, saveSettings, SQUARE_PERIODS,
+  audit, bumpRevision, contestGames, defaultDeadline, defaultSettings, entryDeadline, getContestById, hydrateContest, normalizeSettings, notifyContest, saveSettings, SQUARE_PERIODS,
 } from '../lib/contests.js';
 import { LEAGUES, eventById, scoreboard } from '../lib/espn.js';
 import { afterGameChange, autoLinkOnce, pollOnce, toRow, updateGame } from '../lib/games.js';
@@ -297,6 +297,8 @@ export function adminRoutes(db) {
     const settings = normalizeSettings(type, b.settings || {}, defaultSettings(type));
     const games = await resolveGames(type, b.games || []);
     const isDemo = Boolean(b.isDemo);
+    if (!isDemo && !settings.deadline) settings.deadline = defaultDeadline(games);
+    if (!isDemo && !settings.deadline) throw badRequest('Set an entry deadline — it’s when entries stop and the numbers are drawn');
     if (isDemo) for (const g of games) { g.provider = 'sim'; g.league = null; g.event_id = null; Object.assign(g, { state: 'pre', period: 0, home_score: 0, away_score: 0, home_lines: '[]', away_lines: '[]', clock: '', detail: '' }); }
     const id = db.tx(() => {
       const c = db.run('INSERT INTO contests(tenant_id, slug, type, title, status, is_demo, settings) VALUES (?,?,?,?,?,?,?)',
@@ -336,6 +338,10 @@ export function adminRoutes(db) {
       if (RESERVED_SLUGS.has(slug) || db.get('SELECT 1 FROM contests WHERE tenant_id = ? AND slug = ? AND id != ?', req.tenant.id, slug, c.id)) throw conflict('That pool URL is already used');
     }
     const settings = b.settings ? normalizeSettings(c.type, b.settings, c.settings) : c.settings;
+    if (!c.is_demo && b.settings && !settings.deadline) {
+      settings.deadline = defaultDeadline(contestGames(db, c.id));
+      if (!settings.deadline) throw badRequest('Set an entry deadline — it’s when entries stop and the numbers are drawn');
+    }
     if (c.type === 'squares' && settings.grid !== c.settings.grid) {
       const has = db.get('SELECT COUNT(*) n FROM reservations WHERE contest_id = ? AND released_at IS NULL', c.id).n;
       if (has) throw conflict('You cannot change the grid size after squares are reserved');
@@ -361,6 +367,9 @@ export function adminRoutes(db) {
       if (s.payment.methods.includes('venmo') && !s.payment.venmo_handle) problems.push('Add your Venmo handle');
       if (!contestGames(db, c.id).length) problems.push('Add the game(s) for this pool');
       if (c.status === 'final') problems.push('This pool is final — reset results first');
+      const dl = entryDeadline(c, contestGames(db, c.id));
+      if (!c.is_demo && !dl) problems.push('Set an entry deadline');
+      else if (dl && dl <= new Date()) problems.push('The entry deadline has passed — move it later to reopen');
       if (problems.length) throw badRequest(`Before opening: ${problems.join('; ')}`, { problems });
     }
     const rev = db.tx(() => {
