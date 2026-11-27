@@ -44,9 +44,9 @@ export function sessionMiddleware(db) {
   return (req, res, next) => {
     const token = req.cookies?.[SESSION_COOKIE];
     if (token && token.length < 100) {
-      const row = db.get(`SELECT s.id sid, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.is_platform_admin, u.email_verified_at
+      const row = db.get(`SELECT s.id sid, s.csrf_token, s.expires_at, u.id, u.email, u.name, u.is_platform_admin, u.email_verified_at, u.disabled_at
         FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`, sha256(token));
-      if (row && row.expires_at > nowIso()) {
+      if (row && row.expires_at > nowIso() && !row.disabled_at) {
         req.session = { id: row.sid, csrf: row.csrf_token };
         req.user = {
           id: row.id, email: row.email, name: row.name, emailVerified: Boolean(row.email_verified_at),

@@ -11,7 +11,9 @@ import { serveMedia } from './lib/uploads.js';
 import { brandingOf } from './lib/tenants.js';
 import { HttpError, RESERVED_SLUGS } from './lib/util.js';
 import { authPage, errorPage, landingPage, legalPage, tenantPage } from './pages.js';
-import { adminRoutes, platformRoutes } from './routes/admin.js';
+import { adminRoutes } from './routes/admin.js';
+import { platformRoutes } from './routes/platform.js';
+import { handleSnsPost } from './lib/inbound.js';
 import { authRoutes } from './routes/auth.js';
 import { publicRoutes } from './routes/public.js';
 
@@ -90,6 +92,11 @@ export function createApp(db) {
       background_color: b?.background || '#F5F7FB', theme_color: b?.dark || '#0B1220',
       icons: [{ src: icon, sizes: 'any', type: icon.endsWith('.svg') ? 'image/svg+xml' : 'image/png', purpose: 'any' }],
     }));
+  });
+
+  // SES inbound mail arrives via SNS (text/plain JSON); authenticity is checked by SNS signature + topic allow-list.
+  app.post('/api/inbound/ses', express.text({ type: '*/*', limit: '1mb' }), async (req, res) => {
+    try { res.sendStatus(await handleSnsPost(db, req.body)); } catch (err) { console.error('[inbound]', err.message); res.sendStatus(500); }
   });
 
   // ---------- API ----------

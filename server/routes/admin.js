@@ -16,6 +16,7 @@ import { isUniqueViolation } from '../db.js';
 import { getPlayer, listPlayers, normalizePlayer, propagatePlayer, resolvePlayer } from '../lib/players.js';
 import { scoringAudit, verifyContest } from '../lib/verify.js';
 import { drawDigits } from '../lib/squares.js';
+import { contributorsFor } from '../lib/contributors.js';
 import { feedHealth } from '../lib/espn.js';
 import { buildBoard } from './public.js';
 import { sendInvite } from './auth.js';
@@ -745,56 +746,10 @@ export function adminRoutes(db) {
 
   // Owners only: everyone who has entered any of this team's pools, for future outreach.
   r.get('/t/:t/contributors', owner, (req, res) => {
-    const orders = db.all(`SELECT o.id, o.full_name, o.email, o.phone, o.contest_id, o.created_at,
-        (SELECT COALESCE(SUM(amount_cents), 0) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL AND r.payment_status = 'paid')
-          + (SELECT COALESCE(SUM(amount_cents), 0) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL AND e.payment_status = 'paid') AS paid_cents,
-        (SELECT COALESCE(SUM(amount_cents), 0) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL AND r.payment_status = 'unpaid')
-          + (SELECT COALESCE(SUM(amount_cents), 0) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL AND e.payment_status = 'unpaid') AS owed_cents,
-        (SELECT COUNT(*) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL)
-          + (SELECT COUNT(*) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL) AS items,
-        (SELECT COALESCE(SUM(amount_cents), 0) FROM results x WHERE x.winner_order_id = o.id) AS won_cents
-      FROM orders o JOIN contests c ON c.id = o.contest_id
-      WHERE c.tenant_id = ? AND c.is_demo = 0 AND o.source != 'demo' ORDER BY o.created_at`, req.tenant.id);
-    const people = new Map();
-    for (const o of orders) {
-      const phone = String(o.phone || '').replace(/\D/g, '').slice(-10);
-      const key = o.email ? `e:${o.email.toLowerCase()}` : phone ? `p:${phone}` : `n:${o.full_name.toLowerCase()}`;
-      const p = people.get(key) || { name: o.full_name, email: '', phone: '', pools: new Set(), items: 0, spentCents: 0, owedCents: 0, wonCents: 0, firstSeen: o.created_at, lastSeen: o.created_at };
-      p.name = o.full_name;
-      if (o.email) p.email = o.email;
-      if (o.phone) p.phone = o.phone;
-      p.pools.add(o.contest_id);
-      p.items += o.items;
-      p.spentCents += o.paid_cents;
-      p.owedCents += o.owed_cents;
-      p.wonCents += o.won_cents;
-      p.lastSeen = o.created_at;
-      people.set(key, p);
-    }
-    const list = [...people.values()].map((p) => ({ ...p, pools: p.pools.size })).sort((a, b) => b.spentCents - a.spentCents || a.name.localeCompare(b.name));
+    const list = contributorsFor(db, req.tenant.id);
     audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'contributors_viewed', ip: req.ip });
     res.json({ contributors: list });
   });
 
-  return r;
-}
-
-export function platformRoutes(db) {
-  const r = express.Router();
-  r.use(requireAuth, requireCsrf, (req, _res, next) => next(req.user.isPlatformAdmin ? undefined : forbidden()));
-  r.get('/tenants', (_req, res) => {
-    res.json({
-      tenants: db.all(`SELECT t.id, t.slug, t.name, t.status, t.created_at,
-        (SELECT COUNT(*) FROM contests c WHERE c.tenant_id = t.id) contests,
-        (SELECT GROUP_CONCAT(u.email, ', ') FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = t.id AND m.role = 'owner') owners
-        FROM tenants t ORDER BY t.created_at DESC`).map((t) => ({ ...t, adminUrl: tenantUrl(t.slug, '/admin') })),
-    });
-  });
-  r.patch('/tenants/:id', (req, res) => {
-    const status = v.oneOf(req.body?.status, 'Status', ['active', 'suspended']);
-    db.run('UPDATE tenants SET status = ? WHERE id = ?', status, Number(req.params.id));
-    audit(db, { tenantId: Number(req.params.id), actor: req.user.email, action: `tenant_${status}` });
-    res.json({ ok: true });
-  });
   return r;
 }

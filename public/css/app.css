@@ -902,3 +902,22 @@ p { margin: 0 0 .8em; }
 .legal h2 { font-size: 1.15rem; margin: 1.6rem 0 .4rem; }
 .legal ul { padding-left: 1.2rem; }
 .legal li { margin: .3rem 0; }
+
+/* ---------- Platform admin ---------- */
+.platform { max-width: 1100px; margin: 1rem auto; padding: 1.25rem; background: #fff; border-radius: 20px; }
+.platform-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
+.platform-head h1 { margin: 0; }
+.platform-head p { margin: .2rem 0 0; }
+.ptabs { display: flex; gap: .35rem; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+.ptabs a { padding: .6rem .9rem; font-weight: 700; color: var(--ink-2); text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
+.ptabs a[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--brand); }
+.ptabs .count { display: inline-block; min-width: 1.3rem; padding: 0 .35rem; border-radius: 999px; background: #dc2626; color: #fff; font-size: .72rem; text-align: center; }
+.inbox-list { display: flex; flex-direction: column; }
+.inbox-item { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr auto; gap: .75rem; align-items: baseline; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: .7rem .4rem; font: inherit; color: var(--ink-2); cursor: pointer; }
+.inbox-item:hover { background: var(--surface-2); }
+.inbox-item.unread { color: var(--ink); font-weight: 700; }
+.inbox-item .ib-from, .inbox-item .ib-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item .ib-subject small { margin-left: .5rem; color: var(--muted); font-weight: 400; }
+@media (max-width: 640px) { .inbox-item { grid-template-columns: 1fr auto; } .inbox-item .ib-subject { grid-column: 1 / -1; grid-row: 2; } }
+.mail-body { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: .92rem; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; margin: 0; max-height: 50vh; overflow: auto; }
+.mail-reply { margin-top: .6rem; }

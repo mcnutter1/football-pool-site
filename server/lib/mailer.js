@@ -29,8 +29,8 @@ function toHtml(text, { brand = '#E11D2E', heading = 'TeamPoolHub' } = {}) {
  * Sends email via AWS SES when configured; otherwise records it in the outbox and logs it.
  * Never throws — email failures must not break the user flow.
  */
-export async function sendMail(db, { to, subject, text, brand, heading }) {
-  const { id } = db.run('INSERT INTO email_outbox(to_email, subject, body_text) VALUES (?,?,?)', to, subject, text);
+export async function sendMail(db, { to, subject, text, brand, heading, from = null, replyTo = null, inboundId = null, sentBy = null }) {
+  const { id } = db.run('INSERT INTO email_outbox(to_email, subject, body_text, from_email, inbound_id, sent_by) VALUES (?,?,?,?,?,?)', to, subject, text, from, inboundId, sentBy);
   if (!config.ses.enabled) {
     db.run("UPDATE email_outbox SET status='logged' WHERE id=?", id);
     if (!config.isTest) console.log(`[mail:logged] to=${to} subject="${subject}"\n${text}\n`);
@@ -40,8 +40,9 @@ export async function sendMail(db, { to, subject, text, brand, heading }) {
     const { SendEmailCommand } = await import('@aws-sdk/client-sesv2');
     const c = await sesClient();
     await c.send(new SendEmailCommand({
-      FromEmailAddress: config.ses.from,
+      FromEmailAddress: from || config.ses.from,
       Destination: { ToAddresses: [to] },
+      ...(replyTo ? { ReplyToAddresses: [replyTo] } : {}),
       Content: {
         Simple: {
           Subject: { Data: subject, Charset: 'UTF-8' },

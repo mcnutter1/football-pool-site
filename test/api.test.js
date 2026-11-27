@@ -612,3 +612,102 @@ test('privacy policy and terms are served on the main site and team sites, with 
     assert.match(t.text, /Terms of Use/);
   }
 });
+
+test('platform admins oversee every team and account; others are forbidden; disabled accounts are locked out', async () => {
+  assert.equal((await agent.get('/api/platform/tenants')).status, 403);
+  const boss = request.agent(app);
+  const bossCsrf = await signup(boss, 'boss@example.com', 'bossteam');
+  db.run("UPDATE users SET is_platform_admin = 1 WHERE email = 'boss@example.com'");
+
+  const ov = await boss.get('/api/platform/overview');
+  assert.equal(ov.status, 200, JSON.stringify(ov.body));
+  assert.ok(ov.body.tenants.n >= 2);
+  const { tenants } = (await boss.get('/api/platform/tenants')).body;
+  const team = tenants.find((t) => t.slug === T);
+  assert.ok(team && team.owners.includes('owner@example.com'));
+  const detail = (await boss.get(`/api/platform/tenants/${team.id}`)).body;
+  assert.ok(detail.members.length && detail.contests.length && Array.isArray(detail.contributors));
+
+  // Suspend + rename, then restore.
+  let p = await boss.patch(`/api/platform/tenants/${team.id}`).set('x-csrf-token', bossCsrf).send({ status: 'suspended', name: 'Renamed Team' });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.deepEqual({ ...db.get('SELECT status, name FROM tenants WHERE id = ?', team.id) }, { status: 'suspended', name: 'Renamed Team' });
+  await boss.patch(`/api/platform/tenants/${team.id}`).set('x-csrf-token', bossCsrf).send({ status: 'active', name: 'Test Team' });
+  assert.equal(db.get('SELECT status FROM tenants WHERE id = ?', team.id).status, 'active');
+
+  // Contributors across all teams carry their team.
+  const c = (await boss.get('/api/platform/contributors')).body.contributors;
+  assert.ok(c.length && c.every((x) => x.team));
+
+  // Accounts: grant/revoke, self-protection, disable kills sessions and blocks login.
+  const { users } = (await boss.get('/api/platform/users')).body;
+  const me = users.find((u) => u.email === 'boss@example.com');
+  const owner = users.find((u) => u.email === 'owner@example.com');
+  assert.equal((await boss.patch(`/api/platform/users/${me.id}`).set('x-csrf-token', bossCsrf).send({ disabled: true })).status, 409);
+  assert.equal((await boss.patch(`/api/platform/users/${me.id}`).set('x-csrf-token', bossCsrf).send({ platformAdmin: false })).status, 409);
+  const victim = request.agent(app);
+  await signup(victim, 'victim@example.com', 'victimteam');
+  const vid = db.get("SELECT id FROM users WHERE email = 'victim@example.com'").id;
+  assert.equal((await victim.get('/api/auth/me')).body.user.email, 'victim@example.com');
+  p = await boss.patch(`/api/platform/users/${vid}`).set('x-csrf-token', bossCsrf).send({ disabled: true });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.equal((await victim.get('/api/auth/me')).body.user, null);
+  const login = await request(app).post('/api/auth/login').send({ email: 'victim@example.com', password: 'correct-horse-1' });
+  assert.equal(login.status, 403);
+  await boss.patch(`/api/platform/users/${vid}`).set('x-csrf-token', bossCsrf).send({ disabled: false });
+  assert.equal((await request(app).post('/api/auth/login').send({ email: 'victim@example.com', password: 'correct-horse-1' })).status, 200);
+  p = await boss.patch(`/api/platform/users/${owner.id}`).set('x-csrf-token', bossCsrf).send({ platformAdmin: true });
+  assert.equal(p.status, 200);
+  assert.equal((await agent.get('/api/platform/overview')).status, 200);
+  await boss.patch(`/api/platform/users/${owner.id}`).set('x-csrf-token', bossCsrf).send({ platformAdmin: false });
+  assert.equal((await agent.get('/api/platform/overview')).status, 403);
+  assert.equal((await boss.patch(`/api/platform/users/${vid}`).set('x-csrf-token', bossCsrf).send({ sendReset: true })).status, 200);
+  assert.ok(db.get("SELECT id FROM email_outbox WHERE to_email = 'victim@example.com' AND subject LIKE '%password%'"));
+});
+
+test('SES inbound mail via signed SNS lands in the inbox, alerts platform admins, and can be replied to', async () => {
+  const { config } = await import('../server/config.js');
+  const { setSnsVerifier } = await import('../server/lib/inbound.js');
+  const TOPIC = 'arn:aws:sns:us-east-1:123456789012:teampoolhub-inbound';
+  config.inboundTopicArns = [TOPIC];
+  const mime = ['From: Jane Doe <jane@example.org>', `To: ${config.legalEmail}`, 'Subject: Delete my data', 'Message-ID: <abc123@example.org>', 'Content-Type: text/plain; charset=utf-8', '', 'Please delete my info.', ''].join('\r\n');
+  const ses = { notificationType: 'Received', mail: { messageId: 'ses-msg-1', source: 'jane@example.org', destination: [config.legalEmail] },
+    receipt: { spamVerdict: { status: 'PASS' }, virusVerdict: { status: 'PASS' } }, content: mime };
+  const sns = (topic) => JSON.stringify({ Type: 'Notification', MessageId: 'm1', TopicArn: topic, Message: JSON.stringify(ses), Timestamp: new Date().toISOString(), SignatureVersion: '1', Signature: 'x', SigningCertURL: 'https://sns.us-east-1.amazonaws.com/x.pem' });
+
+  setSnsVerifier(async () => false);
+  assert.equal((await request(app).post('/api/inbound/ses').set('content-type', 'text/plain').send(sns(TOPIC))).status, 403);
+  setSnsVerifier(async () => true);
+  assert.equal((await request(app).post('/api/inbound/ses').set('content-type', 'text/plain').send(sns('arn:aws:sns:us-east-1:999:evil'))).status, 403);
+  const ok = await request(app).post('/api/inbound/ses').set('content-type', 'text/plain').send(sns(TOPIC));
+  assert.equal(ok.status, 200);
+  await request(app).post('/api/inbound/ses').set('content-type', 'text/plain').send(sns(TOPIC)); // duplicate delivery
+  const rows = db.all("SELECT * FROM inbound_emails WHERE message_id = 'ses-msg-1'");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].subject, 'Delete my data');
+  assert.equal(rows[0].from_addr, 'jane@example.org');
+  assert.match(rows[0].body_text, /Please delete my info/);
+  assert.ok(db.get("SELECT id FROM email_outbox WHERE to_email = 'boss@example.com' AND subject LIKE '%Delete my data%'"), 'platform admin alerted');
+
+  const boss = request.agent(app);
+  const login = await boss.post('/api/auth/login').send({ email: 'boss@example.com', password: 'correct-horse-1' });
+  const bc = login.body.csrf;
+  const list = (await boss.get('/api/platform/inbox')).body;
+  assert.equal(list.address, config.legalEmail);
+  const msg = list.messages.find((m) => m.subject === 'Delete my data');
+  assert.equal(msg.read_at, null);
+  const view = (await boss.get(`/api/platform/inbox/${msg.id}`)).body;
+  assert.equal(view.message.body_html, undefined);
+  assert.ok(db.get('SELECT read_at FROM inbound_emails WHERE id = ?', msg.id).read_at);
+  const sent = await boss.post('/api/platform/mail').set('x-csrf-token', bc).send({ to: 'jane@example.org', subject: 'Re: Delete my data', text: 'Done.', inboundId: msg.id });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const out = db.get("SELECT * FROM email_outbox WHERE to_email = 'jane@example.org'");
+  assert.equal(out.inbound_id, msg.id);
+  assert.equal(out.sent_by, 'boss@example.com');
+  assert.ok(db.get('SELECT replied_at FROM inbound_emails WHERE id = ?', msg.id).replied_at);
+  assert.equal((await boss.get(`/api/platform/inbox/${msg.id}`)).body.replies.length, 1);
+  await boss.patch(`/api/platform/inbox/${msg.id}`).set('x-csrf-token', bc).send({ archived: true });
+  assert.equal((await boss.get('/api/platform/inbox')).body.messages.length, 0);
+  assert.equal((await boss.get('/api/platform/inbox?archived=1')).body.messages.length, 1);
+  assert.equal((await agent.get('/api/platform/inbox')).status, 403);
+});

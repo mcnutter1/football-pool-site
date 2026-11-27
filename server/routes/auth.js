@@ -16,7 +16,7 @@ export function userTenants(db, user) {
   return rows.map((t) => ({ ...t, adminUrl: tenantUrl(t.slug, '/admin'), publicUrl: tenantUrl(t.slug, '/') }));
 }
 
-function issueToken(db, { purpose, userId = null, tenantId = null, email = null, role = null, hours = 24 }) {
+export function issueToken(db, { purpose, userId = null, tenantId = null, email = null, role = null, hours = 24 }) {
   const token = randomToken(32);
   db.run('INSERT INTO auth_tokens(token_hash, purpose, user_id, tenant_id, email, role, expires_at) VALUES (?,?,?,?,?,?,?)',
     sha256(token), purpose, userId, tenantId, email, role, new Date(Date.now() + hours * 3600e3).toISOString());
@@ -128,6 +128,7 @@ export function authRoutes(db) {
       }
       throw unauthorized('Email or password is incorrect');
     }
+    if (user.disabled_at) throw new HttpError(403, 'This account has been disabled. Contact support if you think this is a mistake.');
     if (config.requireEmailVerification && !user.email_verified_at) {
       sendVerification(db, user).catch(() => {});
       throw new HttpError(403, 'Please confirm your email first — we just sent you a new confirmation link.', { unverified: true });
