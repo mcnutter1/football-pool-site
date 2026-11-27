@@ -24,7 +24,6 @@ export class SquaresView {
     this.watchKey = `tph_watch_${boot.tenant.slug}_${boot.contestSlug}`;
     this.selected = new Set(store.get(this.key, []));
     this.watchSets = new Map();
-    this.zoom = store.get('tph_zoom', false);
     this.dim = null; // null | 'mine' | 'watch'
     this.bound = false;
     this.submitting = false;
@@ -116,6 +115,7 @@ export class SquaresView {
   }
 
   statsHtml(b) {
+    if ((b.games?.length ? b.games : [b.game]).some((g) => g && g.state !== 'pre')) return '';
     const c = b.counts;
     return html`<div class="stats" aria-live="polite">
       <div class="stat"><b>${c.available}</b><span>Available</span></div>
@@ -200,7 +200,10 @@ export class SquaresView {
     const L = axisLabels(c, gameForNums || b.game || b.games?.[0]);
     cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`);
     cells.push(html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${L.left}</div>`);
-    cells.push(html`<div class="corner" style="grid-row:2;grid-column:2"></div>`);
+    cells.push(html`<div class="corner no-print" style="grid-row:1 / span 2;grid-column:1 / span 2">
+      ${b.mineCount ? html`<button type="button" class="corner-btn ${this.dim === 'mine' ? 'on' : ''}" data-action="dim" data-mode="mine" aria-pressed="${this.dim === 'mine'}" title="Highlight my squares">★ ${b.mineCount}</button>` : ''}
+      ${this.watch.size ? html`<button type="button" class="corner-btn ${this.dim === 'watch' ? 'on' : ''}" data-action="dim" data-mode="watch" aria-pressed="${this.dim === 'watch'}" title="Highlight watched squares">👁 ${this.watch.size}</button>` : ''}
+    </div>`);
     for (let j = 0; j < n; j++) cells.push(html`<div style="grid-row:2;grid-column:${j + 3}" class="digit-wrap">${digit(d ? d.top[j] : null, j === topHl)}</div>`);
     for (let r = 0; r < n; r++) {
       cells.push(html`<div style="grid-row:${r + 3};grid-column:2" class="digit-wrap">${digit(d ? d.left[r] : null, r === leftHl)}</div>`);
@@ -212,26 +215,18 @@ export class SquaresView {
     return html`
       ${b.games?.length > 1 ? html`<label class="game-picker no-print"><span>${b.digitsByGame ? 'Numbers for' : 'Showing'}</span>
         <span class="gp-select"><select data-numgame-select aria-label="Show the numbers for game">${b.games.map((g, k) => html`<option value="${k}" ${k === gi ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' · LIVE' : g.state === 'post' ? ' · Final' : ''}</option>`)}</select></span></label>` : ''}
-      <div class="board-tools">
-        <div class="legend" aria-label="Legend">
-          <span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>
-          ${c.showPaid ? html`<span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
-          ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
-          ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
-          ${this.gameScope(b).winners.size ? html`<span><i class="l-win"></i>Winner</span>` : ''}
-        </div>
-        <div class="row" style="gap:.4rem">
-          ${b.mineCount ? html`<button class="btn btn-xs ${this.dim === 'mine' ? 'btn-dark' : ''}" data-action="dim" data-mode="mine" aria-pressed="${this.dim === 'mine'}">★ Mine (${b.mineCount})</button>` : ''}
-          ${this.watch.size ? html`<button class="btn btn-xs ${this.dim === 'watch' ? 'btn-dark' : ''}" data-action="dim" data-mode="watch" aria-pressed="${this.dim === 'watch'}">👁 Watching (${this.watch.size})</button>` : ''}
-          <div class="seg" role="group" aria-label="Board size">
-            <button data-action="fit" aria-pressed="${!this.zoom}">Fit</button><button data-action="zoom" aria-pressed="${this.zoom}">Zoom</button>
-          </div>
-        </div>
-      </div>
-
-      ${!b.accepting ? html`<p class="notice no-print ${c.status === 'final' ? 'ok' : 'info'} small" style="margin-bottom:.6rem">${c.status === 'final' ? '🏁 This pool is final. Congratulations to the winners!' : b.acceptingReason} Tap any square for details.</p>` : html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>`}
+      ${b.accepting ? html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>` : ''}
       <div class="board-scroller">
-        <div class="board n${n} ${c.showPlayer ? 'has-player' : ''} ${this.zoom ? 'zoom' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
+        <div class="board n${n} ${c.showPlayer ? 'has-player' : ''} ${this.dim ? `dim-${this.dim}` : ''}" style="--n:${n}" aria-label="${n} by ${n} squares board">${cells}</div>
+      </div>
+      <div class="legend board-legend no-print" aria-label="Legend">
+        ${b.accepting ? html`<span><i class="l-a"></i>Available</span><span><i class="l-s"></i>Selected</span>` : ''}
+        ${c.showPaid ? html`<span><i class="l-u"></i>Reserved / Unpaid</span><span><i class="l-p"></i>Paid</span>` : html`<span><i class="l-t"></i>Taken</span>`}
+        ${b.mineCount ? html`<span><i class="l-m"></i>Yours</span>` : ''}
+        ${this.watch.size ? html`<span><i class="l-w"></i>Watching</span>` : ''}
+        ${scope.winners.size ? html`<span><i class="l-win"></i>Winner</span>` : ''}
+        ${scope.lives.length ? html`<span><i class="l-live"></i>Leading now</span>` : ''}
+        <span class="muted">Tap any square for details</span>
       </div>
       ${!d ? html`<p class="small muted no-print" style="margin-top:.5rem">🎲 The numbers (0–9) for each row and column are drawn randomly after the board closes.</p>` : ''}`;
   }
@@ -382,8 +377,6 @@ export class SquaresView {
     on(app, 'click', '[data-detail]', (_e, el) => this.detail(Number(el.dataset.detail)));
     on(app, 'change', '[data-numgame-select]', (_e, el) => { this.numGame = Number(el.value); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=clear-sel]', () => { this.selected.clear(); this.saveSel(); this.update(this.ctx.board); });
-    on(app, 'click', '[data-action=fit]', () => { this.zoom = false; store.set('tph_zoom', false); this.update(this.ctx.board); });
-    on(app, 'click', '[data-action=zoom]', () => { this.zoom = true; store.set('tph_zoom', true); this.update(this.ctx.board); });
     on(app, 'click', '[data-action=dim]', (_e, el) => { this.dim = this.dim === el.dataset.mode ? null : el.dataset.mode; this.update(this.ctx.board); });
     on(app, 'click', '[data-action=checkout]', () => this.checkout());
   }
