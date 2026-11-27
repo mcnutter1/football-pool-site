@@ -20,6 +20,7 @@ function layout() {
       <div class="site-switch"><button class="site-switch-btn" data-action="sites" aria-haspopup="true" aria-expanded="false" title="Switch team site">⇄<span class="hide-mobile"> Switch team</span></button></div>
       <nav class="admin-nav" aria-label="Admin">
         ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
+        ${['owner', 'platform'].includes(ctx.info.role) ? html`<a href="${ROOT}/contributors" data-link data-nav="/contributors"><span class="ico">📇</span>Contributors</a>` : ''}
         <a href="${ROOT}/account" data-link data-nav="/account"><span class="ico">👤</span>Account</a>
         <a href="${boot.base || '/'}" target="_blank" rel="noopener"><span class="ico">↗</span>View public site</a>
       </nav>
@@ -31,6 +32,7 @@ function layout() {
     <main id="view" class="admin-main"></main>
     <nav class="admin-mobile-nav" aria-label="Admin">
       ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
+      ${['owner', 'platform'].includes(ctx.info.role) ? html`<a href="${ROOT}/contributors" data-link data-nav="/contributors"><span class="ico">📇</span>People</a>` : ''}
     </nav>
   </div>`);
 }
@@ -137,6 +139,64 @@ on(document, 'click', '[data-mark-paid]', async (_e, b) => {
   } catch (err) { toast(err.message, 'err'); b.disabled = false; }
 });
 
+// ---------------- Contributors (owners only) ----------------
+async function contributors() {
+  setView(html`<div class="page-loading"><div class="spinner"></div></div>`);
+  let list;
+  try { ({ contributors: list } = await api(`/admin/t/${T}/contributors`)); } catch (err) {
+    setView(html`<div class="page-head"><h1>Contributors</h1></div><p class="notice warn">${err.status === 403 ? 'Only team owners can see contributors.' : err.message}</p>`);
+    return;
+  }
+  const st = { q: '', sort: 'spent' };
+  const totals = list.reduce((a, p) => ({ spent: a.spent + p.spentCents, won: a.won + p.wonCents, owed: a.owed + p.owedCents }), { spent: 0, won: 0, owed: 0 });
+  const rows = () => {
+    const q = st.q.toLowerCase();
+    const f = list.filter((p) => !q || `${p.name} ${p.email} ${p.phone}`.toLowerCase().includes(q));
+    const by = { spent: (a, b) => b.spentCents - a.spentCents, won: (a, b) => b.wonCents - a.wonCents, name: (a, b) => a.name.localeCompare(b.name), recent: (a, b) => b.lastSeen.localeCompare(a.lastSeen) }[st.sort];
+    return f.sort(by);
+  };
+  const tableHtml = () => {
+    const r = rows();
+    return r.length ? html`<div class="table-wrap"><table class="table cards contrib-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Pools</th><th>Spent</th><th>Winnings</th><th>Last entry</th></tr></thead><tbody>
+      ${r.map((p) => html`<tr><td data-label="Name"><b>${p.name}</b></td>
+        <td data-label="Email">${p.email ? html`<a href="mailto:${p.email}">${p.email}</a>` : html`<span class="muted">—</span>`}</td>
+        <td data-label="Phone">${p.phone ? html`<a href="tel:${p.phone.replace(/[^\d+]/g, '')}">${p.phone}</a>` : html`<span class="muted">—</span>`}</td>
+        <td data-label="Pools">${p.pools} <span class="small muted">(${p.items} entr${p.items === 1 ? 'y' : 'ies'})</span></td>
+        <td data-label="Spent"><b>${money(p.spentCents)}</b>${p.owedCents ? html`<div class="small muted">${money(p.owedCents)} unpaid</div>` : ''}</td>
+        <td data-label="Winnings">${p.wonCents ? html`<b style="color:var(--ok)">${money(p.wonCents)}</b>` : html`<span class="muted">—</span>`}</td>
+        <td data-label="Last entry" class="small">${fmtDate(p.lastSeen, { dateStyle: 'medium' })}</td></tr>`)}
+    </tbody></table></div>` : html`<p class="muted">No contributors match.</p>`;
+  };
+  setView(html`<div class="page-head"><div><h1>Contributors</h1><p class="muted" style="margin:0">Everyone who has entered your pools — owners only.</p></div>
+      <div class="actions"><button class="btn" data-action="export-contrib">⬇ Export CSV</button></div></div>
+    <div class="kpis">
+      <div class="kpi"><span>Contributors</span><b>${list.length}</b><small>${list.filter((p) => p.email).length} with email</small></div>
+      <div class="kpi"><span>Total spent</span><b style="color:var(--ok)">${money(totals.spent)}</b><small>paid entries</small></div>
+      <div class="kpi"><span>Unpaid</span><b style="color:var(--warn)">${money(totals.owed)}</b><small>still owed</small></div>
+      <div class="kpi"><span>Paid out</span><b>${money(totals.won)}</b><small>winnings</small></div>
+    </div>
+    <div class="card">
+      <div class="filters"><input class="input" type="search" placeholder="Search name, email or phone" data-contrib-q style="flex:1 1 14rem">
+        <select class="input" data-contrib-sort style="width:auto"><option value="spent">Top spenders</option><option value="won">Top winners</option><option value="recent">Most recent</option><option value="name">Name A–Z</option></select></div>
+      <div id="contrib-table">${tableHtml()}</div>
+      <p class="small muted" style="margin:.75rem 0 0">Entries are grouped by email (or phone when there's no email). Use this list respectfully — only contact people about your team's pools.</p>
+    </div>`);
+  const redraw = () => { $('#contrib-table').innerHTML = String(tableHtml()); };
+  on(view(), 'input', '[data-contrib-q]', (_e, el) => { st.q = el.value; redraw(); });
+  on(view(), 'change', '[data-contrib-sort]', (_e, el) => { st.sort = el.value; redraw(); });
+  on(view(), 'click', '[data-action=export-contrib]', () => {
+    const cell = (v) => { const s = String(v ?? ''); const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
+    const lines = [['Name', 'Email', 'Phone', 'Pools', 'Entries', 'Spent', 'Unpaid', 'Winnings', 'First entry', 'Last entry']]
+      .concat(rows().map((p) => [p.name, p.email, p.phone, p.pools, p.items, (p.spentCents / 100).toFixed(2), (p.owedCents / 100).toFixed(2), (p.wonCents / 100).toFixed(2), p.firstSeen.slice(0, 10), p.lastSeen.slice(0, 10)]));
+    const blob = new Blob([lines.map((l) => l.map(cell).join(',')).join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${T}-contributors.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+}
+
 // ---------------- Branding ----------------
 async function branding() {
   const info = ctx.info;
@@ -229,14 +289,15 @@ async function team() {
   setView(html`<div class="page-head"><h1>Team</h1></div>
     <div class="card" id="players"><h3 class="card-title">🧢 Players <span class="chip">${players.length}</span></h3>
       <p class="small muted">Families pick from this list when they enter a pool, so every entry is credited to the right player. Removing a player hides them from new entries — past results keep their name and number.</p>
-      ${players.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th style="width:5rem">#</th><th>Name</th><th>Entries</th><th></th></tr></thead><tbody>
+      ${players.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th style="width:5rem">#</th><th>Name</th><th>Squares</th><th>Raised</th><th></th></tr></thead><tbody>
         ${players.map((p) => (editing === p.id
-          ? html`<tr><td colspan="4"><form class="row" data-edit-player="${p.id}" novalidate style="gap:.4rem">
+          ? html`<tr><td colspan="5"><form class="row" data-edit-player="${p.id}" novalidate style="gap:.4rem">
               <input class="input" name="number" value="${p.number}" placeholder="#" maxlength="4" style="width:4.5rem">
               <input class="input" name="firstName" value="${p.first_name}" placeholder="First" required maxlength="40" style="flex:1 1 8rem">
               <input class="input" name="lastName" value="${p.last_name}" placeholder="Last" maxlength="40" style="flex:1 1 8rem">
               <button class="btn btn-sm btn-primary" type="submit">Save</button><a class="btn btn-sm" href="${ROOT}/team" data-link>Cancel</a></form></td></tr>`
-          : html`<tr><td><b class="mono">${p.number ? `#${p.number}` : '—'}</b></td><td>${p.first_name} ${p.last_name}</td><td class="small muted">${p.entries}</td>
+          : html`<tr><td><b class="mono">${p.number ? `#${p.number}` : '—'}</b></td><td>${p.first_name} ${p.last_name}</td><td><b>${p.squares}</b>${p.picks ? html` <span class="small muted">+ ${p.picks} pick'em</span>` : ''}</td>
+              <td><b style="color:var(--ok)">${money(p.raisedCents)}</b>${p.pendingCents ? html`<div class="small muted">${money(p.pendingCents)} unpaid</div>` : ''}</td>
               <td class="actions-cell"><a class="btn btn-xs" href="${ROOT}/team?edit=${p.id}#players" data-link>Edit</a> <button class="btn btn-xs btn-danger" data-remove-player="${p.id}" data-name="${p.first_name} ${p.last_name}">Remove</button></td></tr>`))}
       </tbody></table></div>` : html`<p class="notice small">No players yet. Add your roster below.</p>`}
       <form class="row" id="add-player" novalidate style="gap:.4rem;margin-top:.9rem">
@@ -391,6 +452,7 @@ async function route() {
     if (m) return (await import('./contest.js')).contestPage(Number(m[1]));
     if (p === '/branding') return await branding();
     if (p === '/team') return await team();
+    if (p === '/contributors') return await contributors();
     if (p === '/account') return account();
     setView(html`<div class="empty"><h2>Page not found</h2><a class="btn" href="${ROOT}" data-link>Back to pools</a></div>`);
   } catch (err) {

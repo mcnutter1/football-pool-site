@@ -887,3 +887,6 @@ p { margin: 0 0 .8em; }
 .todo-item .ti-amt { font-family: var(--font-head); font-size: 1.1rem; }
 .todo-item .ti-actions { display: flex; gap: .35rem; }
 @media (max-width: 560px) { .todo-item { grid-template-columns: minmax(0, 1fr) auto; } .todo-item .ti-actions { grid-column: 1 / -1; } .todo-item .ti-actions .btn { flex: 1; } }
+
+.audit-subject { margin-top: .15rem; font-size: .85rem; }
+.contrib-table td { vertical-align: middle; }

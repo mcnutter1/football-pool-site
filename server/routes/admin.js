@@ -93,6 +93,33 @@ function adminContest(db, tenant, c) {
   };
 }
 
+/** Human-readable "who / which squares / how much" for an activity-log target. */
+function describeTarget(db, contest, target) {
+  if (!target) return null;
+  const [kind, rest = ''] = String(target).split(':');
+  const ids = rest.split(',').map(Number).filter(Number.isInteger);
+  if (!ids.length) return null;
+  let orderIds = [];
+  if (kind === 'order') orderIds = ids;
+  else if (kind === 'reservations' || kind === 'pickem_entries') {
+    orderIds = db.all(`SELECT DISTINCT order_id FROM ${kind} WHERE contest_id = ? AND id IN (${ids.map(() => '?').join(',')})`, contest.id, ...ids).map((r) => r.order_id);
+  } else return null;
+  const parts = orderIds.slice(0, 10).map((oid) => {
+    const o = db.get('SELECT id, full_name, reference, payment_method, phone FROM orders WHERE id = ? AND contest_id = ?', oid, contest.id);
+    if (!o) return null;
+    const sq = kind === 'reservations'
+      ? db.all(`SELECT square_idx, amount_cents FROM reservations WHERE order_id = ? AND id IN (${ids.map(() => '?').join(',')})`, oid, ...ids)
+      : db.all('SELECT square_idx, amount_cents FROM reservations WHERE order_id = ?', oid);
+    const entries = contest.type === 'pickem' ? db.all('SELECT entry_name, amount_cents FROM pickem_entries WHERE order_id = ?', oid) : [];
+    const cents = (contest.type === 'squares' ? sq : entries).reduce((a, x) => a + x.amount_cents, 0);
+    return {
+      name: o.full_name, reference: o.reference, method: o.payment_method, phone: o.phone,
+      squares: sq.map((x) => x.square_idx + 1).sort((a, b) => a - b), entries: entries.map((e) => e.entry_name), amountCents: cents,
+    };
+  }).filter(Boolean);
+  return parts.length ? parts : null;
+}
+
 function setPayment(db, table, ids, status) {
   const paidAt = status === 'paid' ? nowIso() : null;
   let n = 0;
@@ -234,8 +261,19 @@ export function adminRoutes(db) {
   r.get('/t/:t/players', member, (req, res) => {
     const players = listPlayers(db, req.tenant.id, { includeArchived: req.query.archived === '1' });
     const counts = new Map(db.all(`SELECT player_id, COUNT(*) n FROM orders o JOIN contests c ON c.id = o.contest_id
-      WHERE c.tenant_id = ? AND o.player_id IS NOT NULL AND o.source != 'demo' GROUP BY player_id`, req.tenant.id).map((x) => [x.player_id, x.n]));
-    res.json({ players: players.map((p) => ({ ...p, entries: counts.get(p.id) || 0 })) });
+      WHERE c.tenant_id = ? AND o.player_id IS NOT NULL AND o.source != 'demo' AND c.is_demo = 0 GROUP BY player_id`, req.tenant.id).map((x) => [x.player_id, x.n]));
+    // Squares/entries credited to each player, and the money they brought in (paid vs still owed).
+    const stats = new Map(db.all(`SELECT o.player_id,
+        SUM(CASE WHEN i.kind = 'sq' THEN 1 ELSE 0 END) squares, SUM(CASE WHEN i.kind = 'pk' THEN 1 ELSE 0 END) picks,
+        SUM(CASE WHEN i.payment_status = 'paid' THEN i.amount_cents ELSE 0 END) raised, SUM(CASE WHEN i.payment_status = 'unpaid' THEN i.amount_cents ELSE 0 END) pending
+      FROM orders o JOIN contests c ON c.id = o.contest_id
+      JOIN (SELECT order_id, amount_cents, payment_status, 'sq' kind FROM reservations WHERE released_at IS NULL
+            UNION ALL SELECT order_id, amount_cents, payment_status, 'pk' kind FROM pickem_entries WHERE released_at IS NULL) i ON i.order_id = o.id
+      WHERE c.tenant_id = ? AND c.is_demo = 0 AND o.player_id IS NOT NULL AND o.source != 'demo' GROUP BY o.player_id`, req.tenant.id).map((x) => [x.player_id, x]));
+    res.json({ players: players.map((p) => {
+      const st = stats.get(p.id) || {};
+      return { ...p, entries: counts.get(p.id) || 0, squares: st.squares || 0, picks: st.picks || 0, raisedCents: st.raised || 0, pendingCents: st.pending || 0 };
+    }) });
   });
 
   r.post('/t/:t/players', member, (req, res) => {
@@ -701,7 +739,41 @@ export function adminRoutes(db) {
 
   r.get('/t/:t/c/:id/audit', member, (req, res) => {
     const c = loadContest(req);
-    res.json({ log: db.all('SELECT actor, action, target, details, created_at FROM audit_log WHERE contest_id = ? ORDER BY id DESC LIMIT 300', c.id) });
+    const log = db.all('SELECT actor, action, target, details, created_at FROM audit_log WHERE contest_id = ? ORDER BY id DESC LIMIT 300', c.id);
+    res.json({ log: log.map((a) => ({ ...a, subject: describeTarget(db, c, a.target) })) });
+  });
+
+  // Owners only: everyone who has entered any of this team's pools, for future outreach.
+  r.get('/t/:t/contributors', owner, (req, res) => {
+    const orders = db.all(`SELECT o.id, o.full_name, o.email, o.phone, o.contest_id, o.created_at,
+        (SELECT COALESCE(SUM(amount_cents), 0) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL AND r.payment_status = 'paid')
+          + (SELECT COALESCE(SUM(amount_cents), 0) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL AND e.payment_status = 'paid') AS paid_cents,
+        (SELECT COALESCE(SUM(amount_cents), 0) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL AND r.payment_status = 'unpaid')
+          + (SELECT COALESCE(SUM(amount_cents), 0) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL AND e.payment_status = 'unpaid') AS owed_cents,
+        (SELECT COUNT(*) FROM reservations r WHERE r.order_id = o.id AND r.released_at IS NULL)
+          + (SELECT COUNT(*) FROM pickem_entries e WHERE e.order_id = o.id AND e.released_at IS NULL) AS items,
+        (SELECT COALESCE(SUM(amount_cents), 0) FROM results x WHERE x.winner_order_id = o.id) AS won_cents
+      FROM orders o JOIN contests c ON c.id = o.contest_id
+      WHERE c.tenant_id = ? AND c.is_demo = 0 AND o.source != 'demo' ORDER BY o.created_at`, req.tenant.id);
+    const people = new Map();
+    for (const o of orders) {
+      const phone = String(o.phone || '').replace(/\D/g, '').slice(-10);
+      const key = o.email ? `e:${o.email.toLowerCase()}` : phone ? `p:${phone}` : `n:${o.full_name.toLowerCase()}`;
+      const p = people.get(key) || { name: o.full_name, email: '', phone: '', pools: new Set(), items: 0, spentCents: 0, owedCents: 0, wonCents: 0, firstSeen: o.created_at, lastSeen: o.created_at };
+      p.name = o.full_name;
+      if (o.email) p.email = o.email;
+      if (o.phone) p.phone = o.phone;
+      p.pools.add(o.contest_id);
+      p.items += o.items;
+      p.spentCents += o.paid_cents;
+      p.owedCents += o.owed_cents;
+      p.wonCents += o.won_cents;
+      p.lastSeen = o.created_at;
+      people.set(key, p);
+    }
+    const list = [...people.values()].map((p) => ({ ...p, pools: p.pools.size })).sort((a, b) => b.spentCents - a.spentCents || a.name.localeCompare(b.name));
+    audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'contributors_viewed', ip: req.ip });
+    res.json({ contributors: list });
   });
 
   return r;

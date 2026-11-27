@@ -493,7 +493,20 @@ export async function contestPage(id) {
   function activityTab() {
     if (!st.audit) return html`<div class="page-loading" style="min-height:120px"><div class="spinner"></div></div>`;
     return html`<div class="card"><h3 class="card-title">Activity log</h3><ul class="audit-list">${st.audit.map((a) => html`<li><time>${fmtDate(a.created_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
-      <span><b>${a.action.replace(/_/g, ' ')}</b> <span class="muted">by ${a.actor}</span>${a.target ? html` <span class="mono small">${a.target}</span>` : ''}</span></li>`)}</ul></div>`;
+      <span><b>${a.action.replace(/_/g, ' ')}</b> <span class="muted">by ${a.actor === 'public' ? 'entrant' : a.actor}</span>
+        ${a.subject ? a.subject.map((s) => html`<div class="audit-subject"><b>${s.name}</b>${s.squares.length ? html` · squares <b>#${s.squares.join(', #')}</b>` : ''}${s.entries.length ? html` · ${s.entries.join(', ')}` : ''} · ${money(s.amountCents)} · ${methodName(s.method)} · <span class="mono">${s.reference}</span></div>`)
+          : a.target ? html` <span class="mono small">${a.target}</span>` : ''}
+        ${auditDetails(a)}</span></li>`)}</ul></div>`;
+  }
+
+  function auditDetails(a) {
+    let d;
+    try { d = a.details ? JSON.parse(a.details) : null; } catch { return ''; }
+    if (!d || typeof d !== 'object') return '';
+    if (a.action === 'status_changed') return html`<div class="audit-subject">${d.from} → <b>${d.to}</b></div>`;
+    if (a.action === 'member_updated' || a.action === 'deadline_reached' || a.action === 'result_approved_manually') return html`<div class="audit-subject small muted">${Object.entries(d).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</div>`;
+    if (d.reason) return html`<div class="audit-subject small muted">Reason: ${d.reason}</div>`;
+    return '';
   }
 
   // ---------------- Sheets ----------------

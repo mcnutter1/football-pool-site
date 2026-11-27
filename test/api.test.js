@@ -574,3 +574,28 @@ test('dashboard to-do lists unpaid orders across pools and clears once marked pa
   assert.ok(!after.some((x) => x.id === o.id));
   assert.equal((await request(app).get(`/api/admin/t/${T}/unpaid`)).status, 401);
 });
+
+test('contributors are owner-only and aggregate spend; activity log names who took which squares; players show money raised', async () => {
+  const r = await agent.get(`/api/admin/t/${T}/contributors`);
+  assert.equal(r.status, 200);
+  const rob = r.body.contributors.find((p) => p.name === 'Robert Smith');
+  assert.ok(rob && rob.pools >= 1 && rob.items >= 1);
+  assert.ok(rob.spentCents > 0, 'paid entries count toward spend');
+
+  const coach = request.agent(app);
+  const coachCsrf = await signup(coach, 'helper@example.com', 'helperteam');
+  const tid = db.get('SELECT id FROM tenants WHERE slug = ?', T).id;
+  db.run("INSERT INTO memberships(user_id, tenant_id, role) VALUES ((SELECT id FROM users WHERE email = 'helper@example.com'), ?, 'admin')", tid);
+  assert.equal((await coach.get(`/api/admin/t/${T}/contributors`)).status, 403, 'admins (non-owners) cannot see contributors');
+  assert.ok(coachCsrf);
+
+  const log = (await agent.get(`/api/admin/t/${T}/c/${contestId}/audit`)).body.log;
+  const made = log.find((a) => a.action === 'reservation_created' && a.subject);
+  assert.ok(made, 'reservation entries carry details');
+  assert.equal(made.subject[0].name, 'Robert Smith');
+  assert.ok(made.subject[0].squares.length >= 1 && made.subject[0].reference);
+  assert.ok(log.some((a) => a.action === 'marked_paid' && a.subject?.[0]?.squares.length), 'payments show whose squares');
+
+  const roster = await agent.get(`/api/admin/t/${T}/players`);
+  assert.ok(roster.body.players.every((p) => typeof p.raisedCents === 'number' && typeof p.squares === 'number'));
+});
