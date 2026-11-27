@@ -45,7 +45,7 @@ export function defaultSettings(type) {
     top_label: 'AWAY',
     left_label: 'HOME',
     top_side: 'away',
-    payouts: { mode: 'percent', basis: 'sold', pool_percent: 50, periods: { q1: 25, q2: 25, q3: 25, final: 25 }, unsold: 'rollover' },
+    payouts: { mode: 'percent', basis: 'full', pool_percent: 50, periods: { q1: 25, q2: 25, q3: 25, final: 25 }, unsold: 'rollover' },
     digits_mode: 'same',
     digits: { top: null, left: null, published_at: null },
   };

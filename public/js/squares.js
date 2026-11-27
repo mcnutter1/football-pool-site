@@ -162,7 +162,7 @@ export class SquaresView {
         else if (i === liveIdx && live) { who = html`<span class="no-print">Leading: <b>${live.name || (live.square != null ? 'Unsold' : '?')}</b></span>`; cls = 'live'; }
         return html`<div class="period ${cls}">
           <div class="p-label"><span class="pl-full">${p.periodLabel || p.label}</span><span class="pl-short">${String(p.short || '').replace(/^G\d+ /, '')}</span></div>
-          <div class="p-amt">${money(p.amount)}</div>
+          <div class="p-amt">${money(!p.complete && b.contest.payouts?.basis === 'sold' && p.fullBase > p.base ? p.fullBase + (p.amount - p.base) : p.amount)}${!p.complete && b.contest.payouts?.basis === 'sold' && p.fullBase > p.base ? html`<small class="p-proj" title="Based on a full board. Right now: ${money(p.amount)}">if sold out</small>` : ''}</div>
           <div class="p-who">${who}</div>
           ${p.complete && p.top != null ? html`<div class="p-score">${axisLabels(b.contest, g).topAbbr} ${p.top} · ${axisLabels(b.contest, g).leftAbbr} ${p.left}${p.square != null ? ` · #${p.square + 1}` : ''}</div>` : ''}
           ${p.complete && p.verify ? html`<div class="p-verify v-${p.verify}" title="${VERIFY_TIP[p.verify] || ''}">${VERIFY_LABEL[p.verify] || ''}</div>` : ''}

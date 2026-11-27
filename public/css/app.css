@@ -857,3 +857,5 @@ p { margin: 0 0 .8em; }
 .notify-chip span { min-width: 0; }
 .notify-chip small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.chip-owner { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+
+.p-proj { display: block; font-family: var(--font-body); font-size: .62rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }

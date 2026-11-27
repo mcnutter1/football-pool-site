@@ -334,7 +334,7 @@ export function wizard() {
       payment: { methods: s.pay.methods, venmo_handle: s.pay.venmo_handle, cash_instructions: s.pay.cash_instructions, other_label: s.pay.other_label, other_instructions: s.pay.other_instructions },
       collect: { phone: s.pay.phone, player: s.pay.player, player_label: s.pay.player_label, email: s.pay.email },
     };
-    if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, digits_mode: d.digits_mode === 'per_game' && s.games.length > 1 ? 'per_game' : 'same', payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
+    if (type === 'squares') Object.assign(settings, { grid: s.type === 'squares5' ? 5 : 10, max_per_order: d.max, top_label: d.top_label, left_label: d.left_label, top_side: d.top_side, digits_mode: d.digits_mode === 'per_game' && s.games.length > 1 ? 'per_game' : 'same', payouts: { mode: 'percent', basis: 'full', pool_percent: d.pool_percent, periods: d.periods, unsold: d.unsold } });
     else Object.assign(settings, { scoring: s.type === 'confidence' ? 'confidence' : 'straight', tiebreaker: d.tiebreaker, payouts: { mode: 'percent', basis: 'sold', pool_percent: d.pool_percent, places: d.places } });
     const games = s.useCustom
       ? [{ provider: 'manual', name: s.custom.name, startTime: s.custom.start ? new Date(s.custom.start).toISOString() : null, home: { name: s.custom.home }, away: { name: s.custom.away }, autolink: s.custom.autolink || undefined }]

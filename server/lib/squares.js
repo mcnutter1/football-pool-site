@@ -102,9 +102,10 @@ export function potInfo(settings, soldCount, gameCount = 1) {
     gameAmounts = splitGame(prizePool).map(byPeriod);
   }
   const fullPrize = po.mode === 'fixed' ? prizePool : Math.floor((full * po.pool_percent) / 100);
+  const fullGameAmounts = po.mode === 'fixed' ? gameAmounts : splitGame(fullPrize).map(byPeriod);
   return {
     price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool),
-    games: n, amounts: gameAmounts[0], gameAmounts, activePeriods: active.map((p) => p.key),
+    games: n, amounts: gameAmounts[0], gameAmounts, fullGameAmounts, activePeriods: active.map((p) => p.key),
   };
 }
 
@@ -139,12 +140,13 @@ export function computeSquares(settings, gamesIn, reservations) {
     for (const ps of scores) {
       if (!active.includes(ps.key)) continue;
       const base = amounts[ps.key] || 0;
+      const fullBase = (pot.fullGameAmounts[gi] || pot.fullGameAmounts[0])[ps.key] || 0;
       const entry = {
         key: multi ? `${game.id}:${ps.key}` : ps.key,
         label: multi ? `${gameTag(game)} · ${ps.label}` : ps.label,
         short: multi ? `G${gi + 1} ${ps.short}` : ps.short,
         periodKey: ps.key, periodLabel: ps.label, gameIndex: gi, gameId: game?.id ?? null, gameTag: game ? gameTag(game) : null,
-        complete: Boolean(game && ps.complete), amount: base + carry, base, source: game?.provider || null,
+        complete: Boolean(game && ps.complete), amount: base + carry, base, fullBase, source: game?.provider || null,
       };
       if (!entry.complete) { periods.push(entry); continue; }
       entry.top = ps[topSide];
