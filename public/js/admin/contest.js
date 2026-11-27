@@ -95,7 +95,7 @@ export async function contestPage(id) {
     const g = st.data.games;
     const items = [
       [s.price_cents > 0, 'Set the price'],
-      [!s.payment.methods.includes('venmo') || (s.payment.venmo_handle && s.payment.venmo_qr), 'Add Venmo handle & upload QR code'],
+      [!s.payment.methods.includes('venmo') || Boolean(s.payment.venmo_handle), 'Add your Venmo handle (QR code is generated automatically)'],
       [s.payment.methods.includes('cash') ? Boolean(s.payment.cash_instructions) : true, 'Write cash instructions'],
       [g.length && g.every((x) => x.provider !== 'manual' || x.startTime), g[0]?.provider === 'manual' ? 'Link the live game when it is scheduled (or score manually)' : 'Choose the game'],
     ];
