@@ -847,3 +847,11 @@ p { margin: 0 0 .8em; }
 .audit-table .v-mismatch { color: #b45309; font-weight: 700; }
 .audit-table .v-pending { color: var(--muted, #6b7280); }
 .audit-table .v-verified, .audit-table .v-manual { color: var(--ok, #15803d); font-weight: 700; }
+
+/* Entry alert recipients */
+.notify-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .4rem; }
+.notify-chip { display: flex; gap: .55rem; align-items: center; padding: .5rem .65rem; border: 1.5px solid var(--line-2); border-radius: 12px; background: var(--surface); cursor: pointer; }
+.notify-chip:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 7%, var(--surface)); }
+.notify-chip input { width: 18px; height: 18px; accent-color: var(--brand); flex: none; }
+.notify-chip span { min-width: 0; }
+.notify-chip small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

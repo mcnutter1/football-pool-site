@@ -148,9 +148,14 @@ async function sendReceipt(db, tenant, contest, order) {
       heading: tenant.name,
     });
   }
-  if (s.notify_admin_email) {
+  // Only people who are still admins of this team receive entry alerts.
+  const ids = (s.notify_user_ids || []).map(Number).filter(Number.isInteger);
+  const recipients = new Set(ids.length ? db.all(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id
+    WHERE m.tenant_id = ? AND u.id IN (${ids.map(() => '?').join(',')})`, tenant.id, ...ids).map((r) => r.email.toLowerCase()) : []);
+  if (s.notify_admin_email) recipients.add(s.notify_admin_email.toLowerCase());
+  for (const to of recipients) {
     await sendMail(db, {
-      to: s.notify_admin_email,
+      to,
       subject: `New ${contest.title} reservation ${order.reference}`,
       text: `${order.full_name} (${order.phone}) reserved ${what} — ${money(order.amount_cents)} via ${order.payment_method}.\nPlayer: ${order.player_number ? `#${order.player_number} ` : ''}${order.player_name}`,
       heading: tenant.name,

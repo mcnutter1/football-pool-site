@@ -494,3 +494,17 @@ test('auto-lock: entries stop inside the lock window, pool locks with numbers dr
   assert.equal((await buy('lock60')).status, 201, 'organizer override after auto-lock is respected');
   assert.equal(autoLockOnce(db).length, 0, 'and it is not re-locked');
 });
+
+test('new-entry emails go to the selected team admins only', async () => {
+  const c = db.get("SELECT id, settings FROM contests WHERE slug = 'lockoff'");
+  const owner = db.get("SELECT id, email FROM users WHERE email = 'owner@example.com'");
+  const outsider = db.get("SELECT id FROM users WHERE email = 'intruder@example.com'");
+  const r = await agent.patch(`/api/admin/t/${T}/c/${c.id}`).set('x-csrf-token', csrf).send({ settings: { notify_user_ids: [owner.id, outsider.id], notify_admin_email: '' } });
+  assert.ok([200, 204].includes(r.status), JSON.stringify(r.body));
+  const before = db.get('SELECT MAX(id) m FROM email_outbox').m || 0;
+  const res = await request(app).post(`/api/t/${T}/c/lockoff/reservations`).send({ ...person, paymentMethod: 'cash', squares: [9] });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  await new Promise((ok) => setTimeout(ok, 50));
+  const sent = db.all("SELECT to_email FROM email_outbox WHERE id > ? AND subject LIKE 'New %'", before).map((x) => x.to_email);
+  assert.deepEqual(sent, [owner.email], 'non-members are never emailed');
+});

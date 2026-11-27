@@ -26,6 +26,7 @@ const common = () => ({
   collect: { phone: true, player: true, player_label: "Player's last name", email: 'optional' },
   privacy_notice: DEFAULT_PRIVACY,
   notify_admin_email: '',
+  notify_user_ids: [],
 });
 
 export function defaultSettings(type) {
@@ -77,6 +78,7 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
   out.show_player = Boolean(s.show_player);
   out.privacy_notice = v.text(s.privacy_notice, 'Privacy notice', 1500) || DEFAULT_PRIVACY;
   out.notify_admin_email = s.notify_admin_email ? v.email(s.notify_admin_email, 'Notification email', false) : '';
+  out.notify_user_ids = [...new Set((Array.isArray(s.notify_user_ids) ? s.notify_user_ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
 
   const p = s.payment || {};
   const methods = Array.isArray(p.methods) ? [...new Set(p.methods)].filter((m) => PAYMENT_METHODS.includes(m)) : ['cash'];

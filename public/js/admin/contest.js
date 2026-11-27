@@ -77,6 +77,7 @@ export async function contestPage(id) {
     const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, demo: demoTab, share: shareTab, audit: auditTab, activity: activityTab }[st.tab] || boardTab;
     setViewKeepScroll(html`${head()}<div id="tab-body">${body()}</div>`);
     if (st.tab === 'settings') updatePayoutPreview();
+    if (st.tab === 'settings' && !st.members) api(`/admin/t/${T}/members`).then((r) => { st.members = r; if (st.tab === 'settings') rerenderNotify(); }).catch(() => {});
     if (st.tab === 'audit' && !st.scoring) loadScoring();
     if (st.tab === 'activity' && !st.audit) api(`${API}/audit`).then((r) => { st.audit = r.log; if (st.tab === 'activity') render(); });
   }
@@ -262,6 +263,26 @@ export async function contestPage(id) {
   }
 
   // ---------------- Settings ----------------
+  /** Entry alerts: a checkbox for me plus checkboxes for the team's other admins. */
+  function notifyField(s) {
+    const m = st.members;
+    if (!m) return html`<div class="field" id="notify-field"><span class="label">New entry emails</span><p class="small muted">Loading team admins…</p></div>`;
+    const me = m.members.find((x) => x.id === m.me);
+    const legacy = (s.notify_admin_email || '').toLowerCase();
+    const on = (u) => (s.notify_user_ids || []).includes(u.id) || (legacy && u.email.toLowerCase() === legacy);
+    const others = m.members.filter((x) => x.id !== m.me);
+    return html`<div class="field" id="notify-field"><span class="label">New entry emails</span>
+      ${me ? html`<label class="check"><input type="checkbox" data-notify value="${me.id}" ${on(me) ? 'checked' : ''}> Email me when someone enters <span class="muted small">(${me.email})</span></label>` : ''}
+      ${others.length ? html`<div class="small muted" style="margin:.5rem 0 .25rem">Also notify:</div>
+        <div class="notify-list">${others.map((u) => html`<label class="notify-chip"><input type="checkbox" data-notify value="${u.id}" ${on(u) ? 'checked' : ''}><span><b>${u.name}</b><small>${u.email} · ${u.role}</small></span></label>`)}</div>`
+        : html`<p class="hint" style="margin-top:.35rem">Add more admins on the <a href="${ROOT}/team" data-link>Team</a> page to notify them too.</p>`}
+    </div>`;
+  }
+  function rerenderNotify() {
+    const el = document.getElementById('notify-field');
+    if (el) el.outerHTML = String(notifyField(c().settings));
+  }
+
   function settingsTab() {
     const k = c();
     const s = k.settings;
@@ -278,7 +299,8 @@ export async function contestPage(id) {
         <div class="grid-3"><label class="field"><span>Price</span><div class="input-prefix"><b>$</b><input name="price" type="number" step="0.01" min="0" value="${(s.price_cents / 100).toFixed(2)}"></div></label>
           <label class="field"><span>Entry deadline (optional)</span><input name="deadline" type="datetime-local" value="${dl}"></label>
           <label class="field"><span>Auto-lock before kickoff</span><div class="input-suffix"><input name="lock_minutes" type="number" min="0" max="1440" step="5" value="${s.lock_minutes ?? 60}"><b>min</b></div><span class="hint">Entries lock this many minutes before the first game${isSq() ? ' and the numbers are drawn automatically' : ''}. 0 = off.</span></label>
-          <label class="field"><span>Notify me of new entries</span><input name="notify_admin_email" type="email" value="${s.notify_admin_email}" placeholder="you@email.com"></label></div>
+</div>
+        ${notifyField(s)}
         <label class="check"><input type="checkbox" name="show_names" ${s.show_names ? 'checked' : ''}> Show first name + last initial on the public board (otherwise "Taken")</label>
         ${isSq() ? html`<label class="check"><input type="checkbox" name="show_player" ${s.show_player ? 'checked' : ''}> Show the supporting player on each square (e.g. "#12 Jake S.")</label>
         <label class="check"><input type="checkbox" name="show_paid" ${s.show_paid ? 'checked' : ''}> Show paid / unpaid status on the public board <span class="muted small">(off: everyone sees "Taken"; buyers still see their own status)</span></label>` : ''}
@@ -334,7 +356,7 @@ export async function contestPage(id) {
     const local = (v) => (v ? new Date(v).toISOString() : null);
     const s = {
       subtitle: e.subtitle.value, description: e.description.value, rules: e.rules.value, price_cents: Math.round(Number(e.price.value || 0) * 100),
-      deadline: local(e.deadline.value), lock_minutes: Number(e.lock_minutes.value || 0), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: e.notify_admin_email.value,
+      deadline: local(e.deadline.value), lock_minutes: Number(e.lock_minutes.value || 0), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: '', notify_user_ids: [...f.querySelectorAll('[data-notify]:checked')].map((x) => Number(x.value)),
       payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
       collect: { phone: e.c_phone.checked, player: e.c_player.checked, player_label: e.player_label.value, email: e.c_email.value },
       privacy_notice: e.privacy_notice.value,
