@@ -855,3 +855,4 @@ p { margin: 0 0 .8em; }
 .notify-chip input { width: 18px; height: 18px; accent-color: var(--brand); flex: none; }
 .notify-chip span { min-width: 0; }
 .notify-chip small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.chip-owner { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }

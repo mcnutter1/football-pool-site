@@ -1,5 +1,5 @@
 // Admin SPA: layout, router, dashboard, branding, team, account.
-import { $, api, boot, html, loadMe, money, on, safeUrl, statusChip, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel } from '../core.js';
+import { $, api, boot, html, loadMe, money, on, safeUrl, sheet, statusChip, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel } from '../core.js';
 import { T, ROOT, ctx, navigate, view, setView, setRouter, freshView } from './shared.js';
 
 const app = $('#app');
@@ -222,10 +222,12 @@ async function team() {
     </div>
     <div class="card"><h3 class="card-title">Admins</h3>
       <div class="table-wrap"><table class="table cards"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
-      ${data.members.map((m) => html`<tr><td data-label="Name"><b>${m.name}</b>${m.id === data.me ? html` <span class="chip">You</span>` : ''}</td><td data-label="Email">${m.email}</td><td data-label="Role">${m.role}</td>
+      ${data.members.map((m) => html`<tr><td data-label="Name"><b>${m.name}</b>${m.id === data.me ? html` <span class="chip">You</span>` : ''}</td><td data-label="Email">${m.email}</td><td data-label="Role"><span class="chip ${m.role === 'owner' ? 'chip-owner' : ''}">${m.role === 'owner' ? 'Owner' : 'Admin'}</span></td>
         <td data-label="Last sign-in" class="small">${m.last_login_at ? fmtDate(m.last_login_at) : '—'}</td>
-        <td class="actions-cell">${isOwner && m.id !== data.me ? html`<button class="btn btn-xs btn-danger" data-remove="${m.id}">Remove</button>` : ''}</td></tr>`)}
+        <td class="actions-cell">${isOwner || m.id === data.me ? html`<button class="btn btn-xs" data-edit-member="${m.id}">Edit</button>` : ''}${isOwner && m.id !== data.me ? html` <button class="btn btn-xs btn-danger" data-remove="${m.id}">Remove</button>` : ''}</td></tr>`)}
       </tbody></table></div>
+      <p class="small muted" style="margin:.6rem 0 0"><b>Owner</b> — everything, including team settings, branding and admins. <b>Admin</b> — manage pools, entries and payments.
+</p>
       ${data.invites.length ? html`<h4 style="margin-top:1rem">Pending invites</h4><ul>${data.invites.map((i) => html`<li>${i.email} (${i.role}) · expires ${fmtDate(i.expires_at, { dateStyle: 'medium' })} ${isOwner ? html`<button class="link-btn small" data-revoke="${i.id}">Revoke</button>` : ''}</li>`)}</ul>` : ''}
     </div>
     ${isOwner ? html`<form class="card" id="invite-form" novalidate><h3 class="card-title">Invite a parent or coach</h3>
@@ -236,6 +238,37 @@ async function team() {
   on(view(), 'click', '[data-remove]', async (_e, b) => {
     if (!(await confirmDialog({ title: 'Remove admin?', message: 'They will lose access to this site immediately.', confirmText: 'Remove', danger: true }))) return;
     try { await api(`/admin/t/${T}/members/${b.dataset.remove}`, { method: 'DELETE' }); route(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on(view(), 'click', '[data-edit-member]', (_e, b) => {
+    const m = data.members.find((x) => x.id === Number(b.dataset.editMember));
+    if (!m) return;
+    const s = sheet({
+      title: m.id === data.me ? 'Edit your profile' : `Edit ${m.name}`,
+      body: html`<form class="stack" novalidate data-member-form>
+        <label class="field"><span>Name</span><input name="name" value="${m.name}" maxlength="80" required autofocus></label>
+        <label class="field"><span>Email</span><input value="${m.email}" disabled><span class="hint">Email is their sign-in. To use a different email, invite the new address and remove this one.</span></label>
+        ${isOwner ? html`<fieldset class="field" style="border:0;padding:0;margin:0"><span class="label">Access level</span>
+          <div class="radio-cards">${[['admin', 'Admin', 'Manage pools, entries & payments'], ['owner', 'Owner', 'Everything, plus team settings, branding & admins']].map(([v, l, d]) => html`<label class="radio-card"><input type="radio" name="role" value="${v}" ${m.role === v ? 'checked' : ''}>${l}<small>${d}</small></label>`)}</div></fieldset>` : ''}
+        <p class="error-text" data-error role="alert"></p>
+        <div class="sheet-foot"><button class="btn grow" type="button" data-close-sheet>Cancel</button><button class="btn btn-primary grow" type="submit">Save</button></div>
+      </form>`,
+    });
+    s.el.querySelector('[data-close-sheet]').addEventListener('click', () => s.close());
+    s.el.querySelector('[data-member-form]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const body = { name: f.name.value.trim() };
+      if (f.role) body.role = f.querySelector('[name=role]:checked')?.value;
+      if (body.role === 'admin' && m.role === 'owner' && m.id === data.me
+        && !(await confirmDialog({ title: 'Give up owner access?', message: 'You will no longer be able to manage team settings or admins.', confirmText: 'Change my access', danger: true }))) return;
+      try {
+        await api(`/admin/t/${T}/members/${m.id}`, { method: 'PATCH', body });
+        s.close();
+        toast('Saved', 'ok');
+        if (m.id === data.me) await loadMe().catch(() => {});
+        route();
+      } catch (err) { f.querySelector('[data-error]').textContent = err.message; }
+    });
   });
   on(view(), 'click', '[data-revoke]', async (_e, b) => { await api(`/admin/t/${T}/invites/${b.dataset.revoke}`, { method: 'DELETE' }); route(); });
   const playerBody = (f) => ({ number: f.number.value, firstName: f.firstName.value, lastName: f.lastName.value });

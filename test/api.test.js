@@ -508,3 +508,25 @@ test('new-entry emails go to the selected team admins only', async () => {
   const sent = db.all("SELECT to_email FROM email_outbox WHERE id > ? AND subject LIKE 'New %'", before).map((x) => x.to_email);
   assert.deepEqual(sent, [owner.email], 'non-members are never emailed');
 });
+
+test('team admins: owners rename and change access, the last owner is protected, admins can only edit themselves', async () => {
+  const second = request.agent(app);
+  const otherCsrf = await signup(second, 'coach@example.com', 'coachteam');
+  const coach = db.get("SELECT id FROM users WHERE email = 'coach@example.com'");
+  const ownerId = db.get("SELECT id FROM users WHERE email = 'owner@example.com'").id;
+  const tid = db.get('SELECT id FROM tenants WHERE slug = ?', T).id;
+  db.run("INSERT INTO memberships(user_id, tenant_id, role) VALUES (?, ?, 'admin')", coach.id, tid);
+  const patch = (a, token, uid, body) => a.patch(`/api/admin/t/${T}/members/${uid}`).set('x-csrf-token', token).send(body);
+
+  assert.equal((await patch(agent, csrf, coach.id, { name: 'Coach Dave', role: 'owner' })).status, 200);
+  assert.equal(db.get('SELECT name FROM users WHERE id = ?', coach.id).name, 'Coach Dave');
+  assert.equal(db.get('SELECT role FROM memberships WHERE user_id = ? AND tenant_id = ?', coach.id, tid).role, 'owner');
+  assert.ok(db.get("SELECT 1 FROM audit_log WHERE action = 'member_updated' AND tenant_id = ?", tid));
+
+  assert.equal((await patch(agent, csrf, coach.id, { role: 'admin' })).status, 200);
+  assert.equal((await patch(second, otherCsrf, ownerId, { name: 'Hacked' })).status, 403, 'admins cannot edit others');
+  assert.equal((await patch(second, otherCsrf, coach.id, { role: 'owner' })).status, 403, 'admins cannot promote themselves');
+  assert.equal((await patch(second, otherCsrf, coach.id, { name: 'Dave R.' })).status, 200, 'admins can rename themselves');
+  assert.equal((await patch(agent, csrf, ownerId, { role: 'admin' })).status, 409, 'last owner cannot be demoted');
+  assert.equal((await patch(agent, csrf, ownerId, { name: '' })).status, 400);
+});

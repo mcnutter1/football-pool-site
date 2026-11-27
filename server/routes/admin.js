@@ -187,6 +187,34 @@ export function adminRoutes(db) {
     res.status(201).json({ invited: true, link: config.ses.enabled ? null : apexUrl(`/invite?token=${token}`) });
   });
 
+  // Owners can rename anyone and change roles; admins can only rename themselves. Emails are never editable here (they are login IDs).
+  r.patch('/t/:t/members/:uid', member, (req, res) => {
+    const uid = Number(req.params.uid);
+    const m = db.get('SELECT m.role, u.name, u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.user_id = ? AND m.tenant_id = ?', uid, req.tenant.id);
+    if (!m) throw notFound('Member not found');
+    const isOwner = req.user.isPlatformAdmin || db.get("SELECT 1 FROM memberships WHERE user_id = ? AND tenant_id = ? AND role = 'owner'", req.user.id, req.tenant.id);
+    if (!isOwner && uid !== req.user.id) throw forbidden('Only owners can edit other admins');
+    const changes = {};
+    if (req.body?.name !== undefined) {
+      const name = v.str(req.body.name, 'Name', { min: 1, max: 80, required: true });
+      if (name !== m.name) changes.name = name;
+    }
+    if (req.body?.role !== undefined) {
+      const role = v.oneOf(req.body.role, 'Role', ['owner', 'admin']);
+      if (role !== m.role) {
+        if (!isOwner) throw forbidden('Only owners can change access levels');
+        if (m.role === 'owner' && db.get("SELECT COUNT(*) n FROM memberships WHERE tenant_id = ? AND role = 'owner'", req.tenant.id).n < 2) throw conflict('Every team needs at least one owner — promote someone else first');
+        changes.role = role;
+      }
+    }
+    db.tx(() => {
+      if (changes.name) db.run('UPDATE users SET name = ? WHERE id = ?', changes.name, uid);
+      if (changes.role) db.run('UPDATE memberships SET role = ? WHERE user_id = ? AND tenant_id = ?', changes.role, uid, req.tenant.id);
+      if (Object.keys(changes).length) audit(db, { tenantId: req.tenant.id, actor: actorOf(req), action: 'member_updated', target: m.email, details: { from: { name: m.name, role: m.role }, to: changes }, ip: req.ip });
+    });
+    res.json({ ok: true, changed: Object.keys(changes) });
+  });
+
   r.delete('/t/:t/members/:uid', owner, (req, res) => {
     const uid = Number(req.params.uid);
     const m = db.get('SELECT role FROM memberships WHERE user_id = ? AND tenant_id = ?', uid, req.tenant.id);
