@@ -200,6 +200,20 @@ export function publicRoutes(db) {
     subscribe(`c:${contest.id}`, req, res, { revision: contest.revision });
   });
 
+  // Venmo "pay" QR built from the pool's own handle; only amount and note come from the query.
+  r.get('/t/:t/c/:c/venmo-qr.svg', async (req, res) => {
+    const { contest } = loadPublic(db, req);
+    const handle = contest.settings.payment.venmo_handle;
+    if (!handle) throw notFound('No Venmo handle');
+    const q = new URLSearchParams({ txn: 'pay' });
+    const cents = Number(req.query.amount);
+    if (Number.isInteger(cents) && cents > 0 && cents <= 10_000_00) q.set('amount', (cents / 100).toFixed(2));
+    const note = String(req.query.note || '').slice(0, 60);
+    if (note) q.set('note', note);
+    const svg = await QRCode.toString(`https://venmo.com/${encodeURIComponent(handle)}?${q}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0074DE', light: '#FFFFFF' } });
+    res.set({ 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=600' }).send(svg);
+  });
+
   r.get('/t/:t/c/:c/qr.svg', async (req, res) => {
     const { tenant, contest } = loadPublic(db, req);
     const svg = await QRCode.toString(tenantUrl(tenant.slug, `/${contest.slug}`), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });

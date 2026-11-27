@@ -1,5 +1,5 @@
 // Checkout form, receipt and payment panel shared by squares and pick'em pages.
-import { html, money, safeUrl, store, formToObject, esc } from './core.js';
+import { boot, html, money, safeUrl, store, formToObject, esc } from './core.js';
 
 const PROFILE_KEY = 'tph_profile';
 
@@ -85,7 +85,12 @@ export function readParticipant(form) {
 export function payInstructions(c, method, cents, memo) {
   const p = c.payment;
   if (method === 'venmo') {
-    const qr = safeUrl(p.venmoQr);
+    const uploaded = safeUrl(p.venmoQr);
+    const gen = new URLSearchParams();
+    if (cents) gen.set('amount', String(cents));
+    if (memo) gen.set('note', memo);
+    // With an amount/memo the generated code pre-fills the payment, so prefer it over an uploaded profile code.
+    const qr = p.venmoHandle && (cents || !uploaded) ? `/api/t/${boot.tenant.slug}/c/${boot.contestSlug}/venmo-qr.svg${gen.toString() ? `?${gen}` : ''}` : uploaded;
     return html`<div class="center">
       ${qr ? html`<div class="qr-box"><img src="${qr}" alt="Venmo QR code for @${p.venmoHandle}"></div>` : html`<div class="qr-box qr-placeholder">Venmo QR code<br>not uploaded yet</div>`}
       ${p.venmoHandle ? html`<a class="venmo-handle" href="${venmoLink(p.venmoHandle, cents, memo || '')}" target="_blank" rel="noopener" title="Pay @${p.venmoHandle} in Venmo">@${p.venmoHandle} <span aria-hidden="true">↗</span></a>` : ''}

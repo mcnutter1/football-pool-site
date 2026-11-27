@@ -530,3 +530,11 @@ test('team admins: owners rename and change access, the last owner is protected,
   assert.equal((await patch(agent, csrf, ownerId, { role: 'admin' })).status, 409, 'last owner cannot be demoted');
   assert.equal((await patch(agent, csrf, ownerId, { name: '' })).status, 400);
 });
+
+test('venmo QR is generated from the pool handle with amount and memo', async () => {
+  const r = await request(app).get(`/api/t/${T}/c/pool/venmo-qr.svg?amount=2000&note=Test%20Pool%20ABCD-EFGH`);
+  assert.equal(r.status, 200);
+  assert.match(r.headers['content-type'], /image\/svg\+xml/);
+  assert.match(String(r.body || r.text), /<svg/);
+  assert.equal((await request(app).get(`/api/t/${T}/c/lockoff/venmo-qr.svg`)).status, 404, 'no handle, no code');
+});
