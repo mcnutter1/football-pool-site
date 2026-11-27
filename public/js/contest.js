@@ -43,7 +43,7 @@ function frame(b) {
       </div>
     </main>
     <footer class="site-footer no-print">
-      <p>${b.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a></p>
+      <p>${b.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
       <p class="tiny">Live scores update automatically. Organizers are responsible for complying with local fundraising rules.</p>
     </footer>
     <div class="checkout-bar no-print" id="checkout-bar" aria-live="polite"></div>`);

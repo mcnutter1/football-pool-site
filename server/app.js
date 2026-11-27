@@ -10,7 +10,7 @@ import { feedHealth } from './lib/espn.js';
 import { serveMedia } from './lib/uploads.js';
 import { brandingOf } from './lib/tenants.js';
 import { HttpError, RESERVED_SLUGS } from './lib/util.js';
-import { authPage, errorPage, landingPage, tenantPage } from './pages.js';
+import { authPage, errorPage, landingPage, legalPage, tenantPage } from './pages.js';
 import { adminRoutes, platformRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { publicRoutes } from './routes/public.js';
@@ -122,6 +122,10 @@ export function createApp(db) {
     const parts = req.path.split('/').filter(Boolean).map((p) => decodeURIComponent(p).toLowerCase());
     let slug = site.slug;
     let base = '';
+    if (parts.length === 1 && (parts[0] === 'privacy' || parts[0] === 'terms')) {
+      const t = site.apex ? null : db.get("SELECT * FROM tenants WHERE slug = ? AND status = 'active'", site.slug);
+      return res.send(legalPage(parts[0], t ? { branding: brandingOf(t), teamName: t.name } : {}));
+    }
     if (site.apex) {
       if (!parts.length) return res.send(landingPage());
       if (AUTH_PAGES.has(parts[0])) return res.send(authPage(parts[0]));

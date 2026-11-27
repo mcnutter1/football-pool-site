@@ -40,6 +40,7 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ''}
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 <script type="application/json" id="boot">${safeJson({ ...boot, apex: apexUrl('/'), wildcard: config.wildcard, baseDomain: config.baseDomain, version: v })}</script>
 ${entry ? `<script type="module" src="/static/js/${entry}.js?v=${v}"></script>` : ''}
+<script type="module" src="/static/js/consent.js?v=${v}"></script>
 </body>
 </html>`;
 }
@@ -77,6 +78,85 @@ export function authPage(kind, { tenant = null, base = '' } = {}) {
     bodyClass: 'auth-page',
     boot: { page: kind, base, tenant: tenant ? publicTenant(tenant) : null },
     content: loading,
+  });
+}
+
+const UPDATED = 'November 27, 2026';
+
+/** Plain-language privacy policy and terms, served on the main site and every team site. */
+export function legalPage(kind, { branding = PLATFORM_BRANDING, teamName = null } = {}) {
+  const email = esc(config.legalEmail);
+  const privacy = `
+<h1>Privacy Policy</h1><p class="muted">Last updated ${UPDATED}</p>
+<p>TeamPoolHub hosts football squares and pick'em pools that youth teams and other organizations run as fundraisers${teamName ? `, including ${esc(teamName)}` : ''}. This policy explains what we collect, why, and the choices you have.</p>
+<h2>Information we collect</h2>
+<ul>
+<li><b>When you enter a pool:</b> your name, phone number, email address (if provided), the player or participant you are supporting, the squares or picks you choose, and how you plan to pay (for example Venmo or cash). We do not process card payments and never receive your bank or Venmo login.</li>
+<li><b>Organizer accounts:</b> name, email address, a securely hashed password, team branding and pool settings.</li>
+<li><b>Automatically:</b> your IP address, browser type and a random device identifier stored in a cookie, used to remember your entries on this device, keep the site secure, prevent abuse and keep an activity log of changes.</li>
+<li><b>Notifications:</b> if you turn on alerts, your browser's push subscription and your alert preferences.</li>
+</ul>
+<h2>How we use it</h2>
+<ul>
+<li>To run the pool: reserve your squares, show your first name and last initial (and, if the organizer enables it, the player you support) on the public board, record payments and determine winners.</li>
+<li>To contact you about your entry, payment and results, including confirmation emails and alerts you choose to receive.</li>
+<li>To let the organizing team keep a record of supporters, their contributions and winnings, and <b>contact you about future pools and fundraisers run by that team</b>.</li>
+<li>To keep the service secure, investigate problems and comply with law.</li>
+</ul>
+<h2>Who can see your information</h2>
+<ul>
+<li><b>The public</b> sees only what appears on the board (for example "Jake S."), never your phone number or email.</li>
+<li><b>The team's organizers</b> (administrators of the pool you entered) see the details you provide, your payment status and winnings.</li>
+<li><b>Service providers</b> that help us operate (hosting, email delivery through Amazon Web Services, browser push services) process data on our behalf.</li>
+<li>We <b>do not sell</b> your personal information and we do not use advertising or cross-site tracking cookies.</li>
+</ul>
+<h2>Cookies and local storage</h2>
+<p>We use a small number of first-party cookies and browser storage that are needed for the site to work: a sign-in session and security token for organizers, a device identifier so your entries are remembered, and local storage for your selected and watched squares and your notice preferences. You can clear these in your browser settings, but the site may not remember your entries afterward.</p>
+<h2>Retention</h2>
+<p>Pool records, entries and payment history are kept so teams can reconcile fundraisers and run future events. Organizers can remove entries from their pools; you can ask us to delete or correct your information at any time.</p>
+<h2>Your choices</h2>
+<ul>
+<li>Ask the team organizer, or email <a href="mailto:${email}">${email}</a>, to access, correct or delete your information or to stop future contact.</li>
+<li>Turn off alerts at any time from the pool's 🔔 Alerts button or your browser settings.</li>
+</ul>
+<h2>Children</h2>
+<p>Pools are entered by adults on behalf of their families. The service is not directed to children under 13 and we do not knowingly collect their personal information beyond a player's first name, last initial and jersey number supplied by an adult.</p>
+<h2>Changes</h2>
+<p>We may update this policy; the date above shows the latest version. Continued use of the site means you accept the updated policy.</p>
+<h2>Contact</h2>
+<p>Questions? Email <a href="mailto:${email}">${email}</a>.</p>`;
+  const terms = `
+<h1>Terms of Use</h1><p class="muted">Last updated ${UPDATED}</p>
+<p>By using TeamPoolHub or entering a pool hosted on it${teamName ? ` (including pools run by ${esc(teamName)})` : ''}, you agree to these terms and to our <a href="/privacy">Privacy Policy</a>.</p>
+<h2>What we provide</h2>
+<p>TeamPoolHub provides software that lets organizers run football squares and pick'em pools for fundraising. Each pool is run by its organizer, not by TeamPoolHub. Organizers set prices, payouts and rules, collect payments directly (for example by Venmo or cash) and pay out prizes.</p>
+<h2>Organizer responsibilities</h2>
+<ul>
+<li>Organizers are responsible for complying with all laws that apply to their pools and fundraisers, including any rules about raffles, gaming and charitable fundraising in their location.</li>
+<li>Organizers must keep supporter information confidential, use it only for their team's pools and fundraisers, and honor requests to stop contact.</li>
+</ul>
+<h2>Entering a pool</h2>
+<ul>
+<li>You must be at least 18 (or the age of majority where you live) and allowed to participate where you are.</li>
+<li>A reservation holds your squares or entry; it is confirmed once the organizer records your payment. Unpaid reservations may be released by the organizer.</li>
+<li>Entries close at the pool's entry deadline. Numbers are drawn randomly and are final once published.</li>
+<li>By entering you agree that the organizer may contact you about your entry and about their future pools and fundraisers.</li>
+</ul>
+<h2>Scores and results</h2>
+<p>Scores come from public sports data feeds and are double-checked automatically, but data can be delayed or wrong. The organizer's decision on results and payouts is final. TeamPoolHub is not responsible for payments, prizes or disputes between organizers and participants.</p>
+<h2>Acceptable use</h2>
+<p>Don't misuse the service: no attempts to access other people's accounts or data, interfere with the site, or use it for anything unlawful.</p>
+<h2>Disclaimer and limitation of liability</h2>
+<p>The service is provided "as is" without warranties of any kind. To the fullest extent permitted by law, TeamPoolHub is not liable for indirect or consequential damages, lost prizes or lost funds arising from use of the service.</p>
+<h2>Changes</h2>
+<p>We may update these terms; the date above shows the latest version. Continued use means you accept them.</p>
+<h2>Contact</h2>
+<p>Email <a href="mailto:${email}">${email}</a>.</p>`;
+  return shell({
+    title: `${kind === 'privacy' ? 'Privacy Policy' : 'Terms of Use'} · ${teamName || 'TeamPoolHub'}`,
+    branding, bodyClass: 'legal-page',
+    content: `<main id="main" class="legal"><a class="back-link" href="/">← Back</a>${kind === 'privacy' ? privacy : terms}
+<p class="small muted" style="margin-top:2rem"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p></main>`,
   });
 }
 
@@ -150,7 +230,7 @@ export function landingPage() {
   <div class="mk-cta center"><a class="btn btn-primary btn-lg" href="/signup">Get started — it's free</a></div>
 </section>
 </main>
-<footer class="mk-footer"><span>© ${new Date().getFullYear()} TeamPoolHub</span><span>Organizers are responsible for following local fundraising and gaming rules.</span></footer>`;
+<footer class="mk-footer"><span>© ${new Date().getFullYear()} TeamPoolHub · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span><span>Organizers are responsible for following local fundraising and gaming rules.</span></footer>`;
   return shell({
     title: 'TeamPoolHub — Football squares & pick\'em pools for teams and fundraisers',
     description: 'Branded, mobile-first football squares and pick\'em pools with live scoring, Venmo/cash tracking and automatic winners.',

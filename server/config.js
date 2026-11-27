@@ -29,6 +29,7 @@ export const config = {
   livePollMs: Math.max(10, Number(env.LIVE_POLL_SECONDS || 20)) * 1000,
   enablePoller: !bool(env.DISABLE_POLLER, false) && env.NODE_ENV !== 'test',
   version: env.APP_VERSION || String(Date.now()),
+  legalEmail: env.LEGAL_EMAIL || `privacy@${(env.BASE_DOMAIN || 'localhost').toLowerCase()}`,
 };
 
 const portSuffix = () => (config.publicPort && !['80', '443'].includes(String(config.publicPort)) ? `:${config.publicPort}` : '');

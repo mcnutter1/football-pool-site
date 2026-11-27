@@ -31,6 +31,6 @@ async function init() {
       ${open.length ? html`<h2 style="text-transform:uppercase">Open now</h2><div class="pool-cards">${open.map(card)}</div>` : ''}
       ${other.length ? html`<h2 style="text-transform:uppercase;margin-top:2rem">${open.length ? 'More pools' : 'Pools'}</h2><div class="pool-cards">${other.map(card)}</div>` : ''}
     </main>
-    <footer class="site-footer">${data.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a></footer>`);
+    <footer class="site-footer">${data.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>`);
 }
 init().catch((err) => { app.innerHTML = String(html`<main class="error-wrap"><div class="error-card"><h1>${err.message}</h1></div></main>`); });

@@ -599,3 +599,16 @@ test('contributors are owner-only and aggregate spend; activity log names who to
   const roster = await agent.get(`/api/admin/t/${T}/players`);
   assert.ok(roster.body.players.every((p) => typeof p.raisedCents === 'number' && typeof p.squares === 'number'));
 });
+
+test('privacy policy and terms are served on the main site and team sites, with the cookie notice', async () => {
+  for (const host of ['localhost', `${T}.localhost`]) {
+    const p = await request(app).get('/privacy').set('Host', host);
+    assert.equal(p.status, 200);
+    assert.match(p.text, /Privacy Policy/);
+    assert.match(p.text, /contact you about future pools/);
+    assert.match(p.text, /consent\.js/);
+    const t = await request(app).get('/terms').set('Host', host);
+    assert.equal(t.status, 200);
+    assert.match(t.text, /Terms of Use/);
+  }
+});

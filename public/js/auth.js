@@ -125,6 +125,7 @@ async function signup() {
       <label class="field"><span>Password</span><input name="password" type="password" autocomplete="new-password" required minlength="8"><span class="hint">At least 8 characters.</span></label>
       <p class="error-text" data-error role="alert"></p>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Create my site</button>
+      <p class="small muted" style="text-align:center;margin:.6rem 0 0">By creating a site you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
       <p class="tiny muted center" style="margin-top:.75rem">Organizers are responsible for following local fundraising and gaming laws.</p>
     </form>
     <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>`, true);
