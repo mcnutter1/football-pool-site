@@ -183,7 +183,15 @@ p { margin: 0 0 .8em; }
 .stat-bar { display: grid; gap: .5rem; align-content: start; min-width: 0; }
 .stat-bar:has(> #stats:empty) { grid-template-columns: 1fr; }
 .stat-bar .stats { margin: 0; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.quick { display: grid; grid-template-columns: 1fr 1fr auto; gap: .5rem; }
+.quick { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: .5rem; }
+.quick-btn[data-action="open-share"] { background: var(--surface); color: var(--ink); }
+@media (max-width: 560px) { .quick { grid-template-columns: 1fr 1fr; } }
+.share-sheet { display: grid; gap: 1rem; }
+.share-link { display: flex; gap: .5rem; }
+.share-link input { flex: 1; min-width: 0; font: inherit; padding: .6rem .75rem; border: 1.5px solid var(--line-2); border-radius: 12px; background: var(--surface-2); }
+.share-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .5rem; }
+.share-qr { display: flex; gap: 1rem; align-items: center; }
+.share-qr img { border: 1px solid var(--line); border-radius: 12px; padding: .4rem; background: #fff; flex: none; }
 #alerts-btn { background: var(--surface); color: var(--ink); }
 #alerts-btn.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .alert-opt, .alert-radio { display: flex; gap: .7rem; align-items: flex-start; padding: .7rem .2rem; border-bottom: 1px solid var(--line); cursor: pointer; }

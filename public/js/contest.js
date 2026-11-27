@@ -30,6 +30,7 @@ function frame(b) {
               <button type="button" class="quick-btn" data-action="open-info"><i aria-hidden="true">💵</i><span>Payments &amp; Payouts</span></button>
               <button type="button" class="quick-btn" data-action="open-mine"><i aria-hidden="true">★</i><span>My ${c.type === 'squares' ? 'Squares' : 'Entries'}</span><b class="count hidden" id="mine-count"></b></button>
               <button type="button" class="quick-btn" data-action="open-alerts" id="alerts-btn"><i aria-hidden="true">🔔</i><span>Alerts</span></button>
+              <button type="button" class="quick-btn" data-action="open-share"><i aria-hidden="true">🔗</i><span>Share</span></button>
             </div>
           </div>
         </div>
@@ -107,11 +108,7 @@ function infoSection(b) {
   return html`<div class="card"><h3 class="card-title">🏆 Payouts</h3>${payouts}</div>
     ${c.description ? html`<div class="card"><h3 class="card-title">About this pool</h3><div class="rich">${c.description}</div></div>` : ''}
     ${c.rules ? html`<div class="card"><h3 class="card-title">Rules</h3><div class="rich">${c.rules}</div></div>` : ''}
-    ${c.deadline ? html`<div class="card"><h3 class="card-title">Deadline</h3><p>Entries close ${fmtDate(c.deadline)}.</p></div>` : ''}
-    <div class="card no-print"><h3 class="card-title">Share this pool</h3>
-      <div class="share-box"><img src="/api${API}/qr.svg" alt="QR code linking to this pool" width="150" height="150">
-        <div class="stack grow"><p class="small muted">Scan or send the link to friends and family.</p>
-          <button class="btn btn-dark btn-sm" data-action="share">Share link</button></div></div></div>`;
+    ${c.deadline ? html`<div class="card"><h3 class="card-title">Deadline</h3><p>Entries close ${fmtDate(c.deadline)}.</p></div>` : ''}`;
 }
 
 function render() {
@@ -134,6 +131,32 @@ function infoOverlay(b) {
 
 function mineOverlay() {
   return html`${mineHtml(state.board.contest, state.mine?.orders || null)}${state.view.watchHtml?.() || ''}`;
+}
+
+function openShare(c) {
+  const url = c.url;
+  const text = `${c.title} — pick your squares and support the team!`;
+  const enc = encodeURIComponent;
+  const s = sheet({
+    title: '🔗 Share this pool',
+    body: html`<div class="share-sheet">
+      <div class="share-link"><input readonly value="${url}" aria-label="Pool link" data-share-url><button type="button" class="btn btn-primary" data-share-copy>Copy</button></div>
+      <div class="share-actions">
+        ${navigator.share ? html`<button type="button" class="btn btn-dark" data-share-native>📤 Share…</button>` : ''}
+        <a class="btn" href="sms:?&body=${enc(`${text} ${url}`)}">💬 Text</a>
+        <a class="btn" href="mailto:?subject=${enc(c.title)}&body=${enc(`${text}\n\n${url}`)}">✉️ Email</a>
+        <a class="btn" href="https://www.facebook.com/sharer/sharer.php?u=${enc(url)}" target="_blank" rel="noopener">Facebook</a>
+      </div>
+      <div class="share-qr"><img src="/api${API}/qr.svg" alt="QR code linking to this pool" width="180" height="180"><p class="small muted">Scan to open the pool — great for team chats and printed flyers.</p></div>
+    </div>`,
+  });
+  s.el.querySelector('[data-share-url]').addEventListener('focus', (e) => e.target.select());
+  s.el.querySelector('[data-share-copy]').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); toast('Link copied!', 'ok'); } catch { s.el.querySelector('[data-share-url]').select(); toast('Press ⌘C / Ctrl+C to copy'); }
+  });
+  s.el.querySelector('[data-share-native]')?.addEventListener('click', async () => {
+    try { await navigator.share({ title: c.title, text, url }); s.close(); } catch { /* cancelled */ }
+  });
 }
 
 function renderMine() {
@@ -197,12 +220,7 @@ async function init() {
     on(app, 'click', '[data-action=open-alerts]', () => state.alerts.open());
     // Overlay sheets live outside #app, so delegate their actions from the document.
     const root = document.body;
-    on(root, 'click', '[data-action=share]', async () => {
-      const url = b.contest.url;
-      if (navigator.share) { try { await navigator.share({ title: b.contest.title, url }); return; } catch { /* cancelled */ } }
-      await navigator.clipboard?.writeText(url);
-      toast('Link copied!', 'ok');
-    });
+    on(app, 'click', '[data-action=open-share]', () => openShare(state.board.contest));
     on(root, 'click', '[data-action=highlight-mine]', () => { state.overlay?.s.close(); setTab('board'); state.view.highlightMine?.(); });
     on(root, 'click', '.overlay-mine [data-detail]', (_e, el) => { state.overlay?.s.close(); state.view.detail?.(Number(el.dataset.detail)); });
     on(root, 'submit', '[data-form=claim]', async (e, form) => {
