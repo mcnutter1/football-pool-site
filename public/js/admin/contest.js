@@ -55,7 +55,7 @@ export async function contestPage(id) {
     const k = c();
     const statusBtns = {
       draft: html`<button class="btn btn-primary" data-status="open">🚀 Open pool</button>`,
-      open: html`<button class="btn btn-dark" data-status="closed">Close entries</button>`,
+      open: html`<button class="btn btn-dark" data-status="closed">🔒 Lock entries</button>`,
       closed: html`<button class="btn" data-status="open">Reopen entries</button><button class="btn btn-dark" data-status="final">Mark final</button>`,
       final: html`<button class="btn" data-status="closed">Reopen results</button>`,
       archived: html`<button class="btn" data-status="closed">Unarchive</button>`,
@@ -114,7 +114,7 @@ export async function contestPage(id) {
         <div class="small"><b>${axisLabels(st.data.board.contest, st.data.board.game).left}:</b> <span class="mono">${d.left.join(' ')}</span></div></div>`;
     }
     return html`<div class="card" style="margin-bottom:1rem"><div class="row between"><div><h3 class="card-title" style="margin:0">🎲 Numbers not drawn yet</h3>
-      <p class="small muted" style="margin:.25rem 0 0">Close entries first, then draw. Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
+      <p class="small muted" style="margin:.25rem 0 0">Numbers are drawn automatically when entries lock (or draw them yourself after locking). Each axis gets a secure random 0–9 shuffle that can't be changed.${st.data.games.length > 1 ? (c().settings.digits_mode === 'per_game' ? ' Each game gets its own numbers.' : ' The same numbers are used for every game.') : ''}</p></div>
       <button class="btn btn-primary" data-action="digits">Draw numbers</button></div></div>`;
   }
 
@@ -277,6 +277,7 @@ export async function contestPage(id) {
         <label class="field"><span>Rules</span><textarea name="rules" maxlength="6000" placeholder="Any extra rules or notes.">${s.rules}</textarea></label>
         <div class="grid-3"><label class="field"><span>Price</span><div class="input-prefix"><b>$</b><input name="price" type="number" step="0.01" min="0" value="${(s.price_cents / 100).toFixed(2)}"></div></label>
           <label class="field"><span>Entry deadline (optional)</span><input name="deadline" type="datetime-local" value="${dl}"></label>
+          <label class="field"><span>Auto-lock before kickoff</span><div class="input-suffix"><input name="lock_minutes" type="number" min="0" max="1440" step="5" value="${s.lock_minutes ?? 60}"><b>min</b></div><span class="hint">Entries lock this many minutes before the first game${isSq() ? ' and the numbers are drawn automatically' : ''}. 0 = off.</span></label>
           <label class="field"><span>Notify me of new entries</span><input name="notify_admin_email" type="email" value="${s.notify_admin_email}" placeholder="you@email.com"></label></div>
         <label class="check"><input type="checkbox" name="show_names" ${s.show_names ? 'checked' : ''}> Show first name + last initial on the public board (otherwise "Taken")</label>
         ${isSq() ? html`<label class="check"><input type="checkbox" name="show_player" ${s.show_player ? 'checked' : ''}> Show the supporting player on each square (e.g. "#12 Jake S.")</label>
@@ -333,7 +334,7 @@ export async function contestPage(id) {
     const local = (v) => (v ? new Date(v).toISOString() : null);
     const s = {
       subtitle: e.subtitle.value, description: e.description.value, rules: e.rules.value, price_cents: Math.round(Number(e.price.value || 0) * 100),
-      deadline: local(e.deadline.value), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: e.notify_admin_email.value,
+      deadline: local(e.deadline.value), lock_minutes: Number(e.lock_minutes.value || 0), show_names: e.show_names.checked, ...(e.show_paid ? { show_paid: e.show_paid.checked, show_player: e.show_player.checked } : {}), notify_admin_email: e.notify_admin_email.value,
       payment: { methods: ['venmo', 'cash', 'other'].filter((m) => e[`m_${m}`].checked), venmo_handle: e.venmo_handle.value, venmo_qr: c().settings.payment.venmo_qr, cash_instructions: e.cash_instructions.value, other_label: e.other_label.value, other_instructions: e.other_instructions.value },
       collect: { phone: e.c_phone.checked, player: e.c_player.checked, player_label: e.player_label.value, email: e.c_email.value },
       privacy_notice: e.privacy_notice.value,
@@ -446,19 +447,16 @@ export async function contestPage(id) {
         <button class="btn btn-primary" data-action="reverify">Re-check now</button></div>
         <div class="small muted" style="margin-top:.6rem">Live feed: ${f.requests || 0} requests · ${f.failures || 0} failed · ${f.rateLimited || 0} rate-limited · ${f.mirrorUsed || 0} served by backup host · ${f.staleServed || 0} served from cache${backoff.length ? html` · <b>backing off:</b> ${backoff.map(([h, v]) => `${h} (${v.retryInSec}s)`).join(', ')}` : ''}</div></div>
       ${needs.length ? html`<p class="notice warn">⚠ ${needs.length} result(s) need review. Compare against the official box score, then approve.</p>` : ''}
-      <div class="card" style="overflow-x:auto"><h3 class="card-title">Results audit</h3>
-        ${a.results.length ? html`<table class="table audit-table small"><thead><tr><th>Period</th><th>Score (${c().settings.top_label} – ${c().settings.left_label})</th><th>Last digits</th><th>Column / row</th><th>Square</th><th>Winner</th><th>Prize</th><th>Check</th><th></th></tr></thead><tbody>
+      <div class="card"><h3 class="card-title">Results audit</h3>
+        ${a.results.length ? html`<div class="table-wrap"><table class="table cards audit-table small"><thead><tr><th>Period</th><th>Score</th><th>Square</th><th>Winner</th><th>Check</th><th></th></tr></thead><tbody>
           ${a.results.map((r) => html`<tr>
-            <td><b>${r.label}</b>${r.game && a.games.length > 1 ? html`<div class="muted">${r.game.name}</div>` : ''}</td>
-            <td>${r.scores ? `${r.scores.top} – ${r.scores.left}` : '—'}</td>
-            <td>${r.scores ? `${r.scores.topDigit} / ${r.scores.leftDigit}` : '—'}</td>
-            <td>${r.position ? `col ${r.position.col}, row ${r.position.row}` : '—'}</td>
-            <td>${r.position ? `#${r.position.square}` : '—'}</td>
-            <td>${r.winner ? html`${r.winner.name}${r.winner.reference ? html`<div class="muted mono">${r.winner.reference}</div>` : ''}` : r.rolled ? 'Unsold · rolled' : r.house ? 'Unsold · team' : '—'}</td>
-            <td>${money(r.amountCents || 0)}</td>
-            <td class="v-${r.verify.status}" title="${r.verify.detail ? JSON.stringify(r.verify.detail) : ''}">${LBL[r.verify.status] || r.verify.status}${r.verify.at ? html`<div class="muted" style="font-weight:400">${fmtDate(r.verify.at, { hour: 'numeric', minute: '2-digit' })}</div>` : ''}${r.verify.status === 'pending' && r.verify.attempts ? html`<div class="muted" style="font-weight:400">attempt ${r.verify.attempts}</div>` : ''}</td>
-            <td>${r.verify.status === 'pending' || r.verify.status === 'mismatch' ? html`<button class="btn btn-xs" data-approve="${r.key}">Approve</button>` : ''}</td></tr>`)}
-        </tbody></table>` : html`<p class="muted small">No results yet — they appear here as each quarter ends.</p>`}
+            <td data-label="Period"><b>${r.label}</b>${r.game && a.games.length > 1 ? html`<div class="muted">${r.game.name}</div>` : ''}</td>
+            <td data-label="Score">${r.scores ? html`<b>${r.scores.top} – ${r.scores.left}</b> <span class="muted">(ends ${r.scores.topDigit} / ${r.scores.leftDigit})</span>` : '—'}</td>
+            <td data-label="Square">${r.position ? html`<b>#${r.position.square}</b> <span class="muted">col ${r.position.col} · row ${r.position.row}</span>` : '—'}</td>
+            <td data-label="Winner">${r.winner ? html`${r.winner.name} · <b>${money(r.amountCents || 0)}</b>${r.winner.reference ? html`<div class="muted mono">${r.winner.reference}</div>` : ''}` : html`${r.rolled ? 'Unsold · rolled over' : r.house ? 'Unsold · to team' : '—'}${r.amountCents ? html` · ${money(r.amountCents)}` : ''}`}</td>
+            <td data-label="Check" class="v-${r.verify.status}" title="${r.verify.detail ? JSON.stringify(r.verify.detail) : ''}">${LBL[r.verify.status] || r.verify.status}${r.verify.at ? html` <span class="muted" style="font-weight:400">${fmtDate(r.verify.at, { hour: 'numeric', minute: '2-digit' })}</span>` : ''}${r.verify.status === 'pending' && r.verify.attempts ? html` <span class="muted" style="font-weight:400">· attempt ${r.verify.attempts}</span>` : ''}</td>
+            <td class="actions-cell">${r.verify.status === 'pending' || r.verify.status === 'mismatch' ? html`<button class="btn btn-xs" data-approve="${r.key}">Approve</button>` : ''}</td></tr>`)}
+        </tbody></table></div>` : html`<p class="muted small">No results yet — they appear here as each quarter ends.</p>`}
         ${a.results.some((r) => r.numbers) ? html`<p class="small muted" style="margin-top:.6rem">How to check: find the last digit of each team's score on the axis — the column under the ${c().settings.top_label} digit and the row beside the ${c().settings.left_label} digit meet at the winning square.</p>` : ''}
       </div></div>`;
   }
@@ -571,7 +569,7 @@ export async function contestPage(id) {
     } catch (err) { toast(err.message, 'err'); }
   }
   async function changeStatus(status) {
-    const msgs = { open: 'Open this pool to the public?', closed: 'Close entries? No new reservations will be accepted.', final: 'Mark this pool final? Results will be locked.', archived: 'Archive this pool? It will be hidden from the public.' };
+    const msgs = { open: 'Open this pool to the public?', closed: 'Lock entries now? No new reservations will be accepted.', final: 'Mark this pool final? Results will be locked.', archived: 'Archive this pool? It will be hidden from the public.' };
     if (!(await confirmDialog({ title: 'Change status', message: msgs[status] || `Set status to ${status}?`, confirmText: 'Yes' }))) return;
     try {
       await api(`${API}/status`, { method: 'POST', body: { status } });

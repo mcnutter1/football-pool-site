@@ -184,7 +184,7 @@ export function teamBadge(team, cls = '') {
 }
 
 export function statusChip(status, isDemo) {
-  const label = { draft: 'Draft', open: 'Open', closed: 'Closed', final: 'Final', archived: 'Archived' }[status] || status;
+  const label = { draft: 'Draft', open: 'Open', closed: 'Locked', final: 'Final', archived: 'Archived' }[status] || status;
   return html`${isDemo ? html`<span class="chip chip-demo">Demo</span>` : ''}<span class="chip chip-${status}">${label}</span>`;
 }
 

@@ -1,7 +1,17 @@
 import { SQUARE_PERIODS, contestGames } from './contests.js';
-import { nowIso, privacyName } from './util.js';
+import { nowIso, privacyName, secureShuffle } from './util.js';
 
 export const cellCount = (s) => s.grid * s.grid;
+
+/** A fresh secure draw; per-game numbers when the pool asks for them. */
+export function drawDigits(settings, games) {
+  const ten = () => secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const digits = { top: ten(), left: ten(), published_at: nowIso() };
+  if ((settings.digits_mode || 'same') === 'per_game' && games.length > 1) {
+    digits.games = Object.fromEntries(games.map((g, i) => [g.id, i === 0 ? { top: digits.top, left: digits.left } : { top: ten(), left: ten() }]));
+  }
+  return digits;
+}
 
 export function activeReservations(db, contestId) {
   return db.all(`SELECT r.id, r.square_idx, r.payment_status, r.order_id, o.display_name, o.reference, o.email, o.player_name, o.player_number, o.player_id

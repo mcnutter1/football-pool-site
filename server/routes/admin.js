@@ -10,11 +10,12 @@ import { clearDemo, fillDemo, simAction } from '../lib/sim.js';
 import { BODY_FONTS, brandingOf, HEADING_FONTS, normalizeBranding, PRESETS } from '../lib/tenants.js';
 import { imageUpload, saveImage } from '../lib/uploads.js';
 import {
-  badRequest, conflict, csvCell, forbidden, makeReference, notFound, nowIso, privacyName, secureShuffle, slugify, v, RESERVED_SLUGS,
+  badRequest, conflict, csvCell, forbidden, makeReference, notFound, nowIso, privacyName, slugify, v, RESERVED_SLUGS,
 } from '../lib/util.js';
 import { isUniqueViolation } from '../db.js';
 import { getPlayer, listPlayers, normalizePlayer, propagatePlayer, resolvePlayer } from '../lib/players.js';
 import { scoringAudit, verifyContest } from '../lib/verify.js';
+import { drawDigits } from '../lib/squares.js';
 import { feedHealth } from '../lib/espn.js';
 import { buildBoard } from './public.js';
 import { sendInvite } from './auth.js';
@@ -496,11 +497,7 @@ export function adminRoutes(db) {
     if (c.settings.digits?.published_at) throw conflict('Digits are already published and locked');
     if (req.body?.confirm !== true) throw badRequest('Confirm publishing the digits — they cannot be changed afterwards');
     if (c.status === 'open' && req.body?.allowWhileOpen !== true) throw conflict('Close the board to new entries before publishing digits (or confirm an early publish).', { needsOpenConfirm: true });
-    const digits = { top: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), left: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), published_at: nowIso() };
-    const gameList = contestGames(db, c.id);
-    if ((c.settings.digits_mode || 'same') === 'per_game' && gameList.length > 1) {
-      digits.games = Object.fromEntries(gameList.map((g, i) => [g.id, i === 0 ? { top: digits.top, left: digits.left } : { top: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), left: secureShuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) }]));
-    }
+    const digits = drawDigits(c.settings, contestGames(db, c.id));
     const rev = db.tx(() => {
       const fresh = getContestById(db, c.id);
       if (fresh.settings.digits?.published_at) throw conflict('Digits are already published and locked');

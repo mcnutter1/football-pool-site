@@ -18,6 +18,7 @@ const common = () => ({
   rules: '',
   price_cents: 0,
   deadline: null,
+  lock_minutes: 60,
   show_names: true,
   show_paid: false,
   show_player: false,
@@ -70,6 +71,7 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
   out.rules = v.text(s.rules, 'Rules', 6000);
   out.price_cents = v.cents(s.price_cents, 'Price');
   out.deadline = v.date(s.deadline, 'Deadline');
+  out.lock_minutes = Math.max(0, Math.min(1440, Math.round(Number(s.lock_minutes) || 0)));
   out.show_names = Boolean(s.show_names);
   out.show_paid = Boolean(s.show_paid);
   out.show_player = Boolean(s.show_player);
@@ -200,10 +202,21 @@ export function contestGames(db, contestId) {
   return db.all('SELECT * FROM games WHERE contest_id = ? ORDER BY sort_order, start_time, id', contestId).map(hydrateGame);
 }
 
+/** When entries auto-lock: lock_minutes before the first real kickoff (null = never). */
+export function autoLockAt(contest, games = []) {
+  const mins = Number(contest.settings.lock_minutes ?? 60);
+  if (!mins || contest.is_demo) return null;
+  const first = games.filter((g) => g.provider !== 'sim').map((g) => g.startTime).filter(Boolean).sort()[0];
+  return first ? new Date(new Date(first).getTime() - mins * 60e3) : null;
+}
+
 export function isAcceptingEntries(contest, games = []) {
   if (contest.status !== 'open') return { ok: false, reason: 'This pool is not accepting entries right now.' };
   const s = contest.settings;
   if (s.deadline && new Date(s.deadline) <= new Date()) return { ok: false, reason: 'The entry deadline has passed.' };
+  const lockAt = autoLockAt(contest, games);
+  // An organizer who reopens after the auto-lock gets to keep it open.
+  if (lockAt && !s.auto_locked_at && lockAt <= new Date()) return { ok: false, reason: 'Entries are locked — kickoff is coming up.' };
   if (contest.type === 'pickem' && pickemLocked(contest, games)) return { ok: false, reason: 'Picks are locked — the first game has started.' };
   return { ok: true };
 }

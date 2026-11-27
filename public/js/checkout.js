@@ -8,7 +8,9 @@ export function methodLabel(c, m) {
 }
 
 export function venmoLink(handle, cents, memo) {
-  const q = new URLSearchParams({ txn: 'pay', amount: (cents / 100).toFixed(2), note: memo });
+  const q = new URLSearchParams({ txn: 'pay' });
+  if (cents) q.set('amount', (cents / 100).toFixed(2));
+  if (memo) q.set('note', memo);
   return `https://venmo.com/${encodeURIComponent(handle)}?${q}`;
 }
 
@@ -86,7 +88,7 @@ export function payInstructions(c, method, cents, memo) {
     const qr = safeUrl(p.venmoQr);
     return html`<div class="center">
       ${qr ? html`<div class="qr-box"><img src="${qr}" alt="Venmo QR code for @${p.venmoHandle}"></div>` : html`<div class="qr-box qr-placeholder">Venmo QR code<br>not uploaded yet</div>`}
-      ${p.venmoHandle ? html`<div class="venmo-handle">@${p.venmoHandle}</div>` : ''}
+      ${p.venmoHandle ? html`<a class="venmo-handle" href="${venmoLink(p.venmoHandle, cents, memo || '')}" target="_blank" rel="noopener" title="Pay @${p.venmoHandle} in Venmo">@${p.venmoHandle} <span aria-hidden="true">↗</span></a>` : ''}
       ${memo ? html`<p class="small" style="margin:.5rem 0">Memo: <b class="mono">${memo}</b></p>` : ''}
       ${p.venmoHandle && cents ? html`<a class="btn btn-primary btn-block" style="--b-bg:#008CFF;--b-bd:#008CFF;--b-fg:#fff" href="${venmoLink(p.venmoHandle, cents, memo || '')}" target="_blank" rel="noopener">Open Venmo · ${money(cents)}</a>` : ''}
     </div>`;
@@ -131,6 +133,11 @@ export function mineHtml(c, orders) {
   return html`<div class="card"><h3 class="card-title">★ My ${c.type === 'squares' ? 'squares' : 'entries'}</h3>
     ${orders.length ? html`<div class="mine-list">${orders.map((o) => html`<div class="mine-item">
         <div class="row between"><b class="mono">${o.reference}</b><span class="small muted">${money(o.amountCents)} · ${methodLabel(c, o.paymentMethod)}</span></div>
+        ${(() => {
+          const due = c.type === 'squares' ? o.squares.filter((x) => !x.paid).length * c.priceCents : o.entries.filter((x) => !x.paid).length * c.priceCents;
+          return o.paymentMethod === 'venmo' && c.payment.venmoHandle && due > 0
+            ? html`<a class="btn btn-sm btn-block" style="--b-bg:#008CFF;--b-bd:#008CFF;--b-fg:#fff;margin:.4rem 0" href="${venmoLink(c.payment.venmoHandle, due, `${c.title} ${o.reference}`.slice(0, 60))}" target="_blank" rel="noopener">Pay ${money(due)} on Venmo</a>` : '';
+        })()}
         ${c.type === 'squares'
           ? html`<div class="sqs">${o.squares.map((s) => html`<span class="mini-sq-tag ${s.paid ? 'paid' : ''}" title="${s.paid ? 'Paid' : 'Unpaid'}">#${s.number}</span>`)}</div>`
           : html`<div>${o.entries.map((e) => html`<div class="row between"><span>${e.name}</span><span class="pay-badge ${e.paid ? 'paid' : 'unpaid'}">${e.paid ? 'Paid' : 'Unpaid'}</span></div>`)}</div>`}

@@ -458,3 +458,39 @@ test('push: only real push services accepted; winners alert once, personalized f
   assert.equal(db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint = ?', fan).n, 0, 'expired endpoint removed');
   setPushSender(async () => {});
 });
+
+test('auto-lock: entries stop inside the lock window, pool locks with numbers drawn, organizer can reopen', async () => {
+  const { autoLockOnce } = await import('../server/lib/games.js');
+  const kickoff = new Date(Date.now() + 30 * 60e3).toISOString();
+  const mk = async (slug, lockMinutes) => {
+    const r = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+      type: 'squares', title: `Lock ${slug}`, slug,
+      settings: { price_cents: 500, lock_minutes: lockMinutes, payment: { methods: ['cash'] } },
+      games: [{ provider: 'manual', name: 'Soon', startTime: kickoff, home: { name: 'Home FC', abbr: 'HOM' }, away: { name: 'Away FC', abbr: 'AWY' } }],
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    await agent.post(`/api/admin/t/${T}/c/${r.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+    return r.body.contest.id;
+  };
+  const lockedId = await mk('lock60', 60);
+  const offId = await mk('lockoff', 0);
+  const buy = (slug) => request(app).post(`/api/t/${T}/c/${slug}/reservations`).send({ ...person, paymentMethod: 'cash', squares: [5] });
+
+  assert.equal((await buy('lock60')).status, 409, 'kickoff within 60 min: entries refused immediately');
+  assert.equal((await buy('lockoff')).status, 201, 'lock window 0 = never auto-locks');
+
+  const locked = autoLockOnce(db);
+  assert.ok(locked.includes(lockedId));
+  assert.ok(!locked.includes(offId));
+  const c = db.get('SELECT status, settings FROM contests WHERE id = ?', lockedId);
+  assert.equal(c.status, 'closed');
+  const s = JSON.parse(c.settings);
+  assert.ok(s.digits?.published_at, 'numbers drawn so the pool is ready to play');
+  assert.deepEqual([...s.digits.top].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(db.get("SELECT 1 FROM audit_log WHERE contest_id = ? AND action = 'auto_locked'", lockedId));
+  assert.equal(autoLockOnce(db).length, 0, 'locks once');
+
+  await agent.post(`/api/admin/t/${T}/c/${lockedId}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  assert.equal((await buy('lock60')).status, 201, 'organizer override after auto-lock is respected');
+  assert.equal(autoLockOnce(db).length, 0, 'and it is not re-locked');
+});
