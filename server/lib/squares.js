@@ -104,7 +104,7 @@ export function potInfo(settings, soldCount, gameCount = 1) {
   const fullPrize = po.mode === 'fixed' ? prizePool : Math.floor((full * po.pool_percent) / 100);
   const fullGameAmounts = po.mode === 'fixed' ? gameAmounts : splitGame(fullPrize).map(byPeriod);
   return {
-    price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool),
+    price, full, gross, prizePool, fullPrize, raised: Math.max(0, gross - prizePool), teamFull: Math.max(0, full - fullPrize),
     games: n, amounts: gameAmounts[0], gameAmounts, fullGameAmounts, activePeriods: active.map((p) => p.key),
   };
 }

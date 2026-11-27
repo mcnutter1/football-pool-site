@@ -68,7 +68,12 @@ export async function contestPage(id) {
         <div class="kpi"><span>${isSq() ? 'Squares sold' : 'Entries'}</span><b>${k.stats.sold}${k.stats.total ? html`<small> / ${k.stats.total}</small>` : ''}</b><small>${k.stats.paid} paid · ${k.stats.unpaid} unpaid</small></div>
         <div class="kpi"><span>Collected</span><b style="color:var(--ok)">${money(k.stats.collectedCents)}</b><small>marked paid</small></div>
         <div class="kpi"><span>Outstanding</span><b style="color:var(--warn)">${money(k.stats.outstandingCents)}</b><small>awaiting payment</small></div>
-        <div class="kpi"><span>Prize pool</span><b>${money(st.data.board.pot?.prizePool || 0)}</b><small>team keeps ${money(st.data.board.pot?.raised || 0)}</small></div>
+        <div class="kpi"><span>Prize pool</span><b>${money(st.data.board.pot?.prizePool || 0)}</b><small>${(() => {
+          const pot = st.data.board.pot || {};
+          if (!isSq() || pot.teamFull == null) return `team keeps ${money(pot.raised || 0)}`;
+          const soldOut = pot.gross >= pot.full;
+          return soldOut ? `team keeps ${money(pot.teamFull)}` : `team keeps ${money(pot.teamFull)} if sold out · ${money(pot.gross)} in so far`;
+        })()}</small></div>
       </div>
       <nav class="tabs" role="tablist">${tabs().map(([key, label]) => html`<button role="tab" data-tab="${key}" aria-selected="${st.tab === key}">${label}</button>`)}</nav>`;
   }

@@ -98,7 +98,7 @@ function infoSection(b) {
       <ul class="payout-list">${P.map((p) => html`<li><span>${p.periodLabel || p.label}${c.payouts.mode === 'percent' ? html` <span class="muted small">(${c.payouts.periods[p.periodKey || p.key]}%)</span>` : ''}</span><b>${money(c.payouts.basis === 'sold' ? (p.fullBase ?? p.base) : p.base)}</b></li>`)}</ul>
       ${nGames > 1 ? html`<p class="small" style="margin:.4rem 0 0"><b>${nGames * P.length} chances to win</b> · ${money(pot.prizePool)} total in prizes.</p>` : ''}
       <p class="small muted" style="margin-top:.6rem">${c.payouts.mode === 'percent'
-        ? html`Prize pool is ${c.payouts.pool_percent}% of ${c.payouts.basis === 'full' ? 'a full board' : 'squares sold'} (${money(pot.prizePool)} now${c.payouts.basis === 'sold' ? html` · ${money(pot.fullPrize)} if all ${c.grid * c.grid} sell` : ''}). The rest supports the team.`
+        ? html`Prize pool is ${c.payouts.pool_percent}% of ${c.payouts.basis === 'full' ? 'a full board' : 'squares sold'} (${money(pot.prizePool)} now${c.payouts.basis === 'sold' ? html` · ${money(pot.fullPrize)} if all ${c.grid * c.grid} sell` : ''}). The rest${pot.teamFull ? ` (${money(pot.teamFull)} on a full board)` : ''} supports the team.`
         : 'Fixed payouts per period.'}
       ${c.payouts.unsold === 'rollover' ? ' If a winning square is unsold, its prize rolls to the next period.' : ' Prizes for unsold winning squares go to the team.'}</p>`;
   } else {
