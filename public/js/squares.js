@@ -197,7 +197,8 @@ export class SquaresView {
     const digit = (cell, hl) => (d ? html`<div class="digit ${hl ? 'hl' : ''}">${cell.join('·')}</div>` : html`<div class="digit hidden-digit" title="Numbers are drawn after the board closes">?</div>`);
     const scope = this.gameScope(b);
     const cells = [];
-    const L = axisLabels(c, gameForNums || b.game || b.games?.[0]);
+    // While picking on a multi-game board the axes are generic: the same squares play every game.
+    const L = b.games?.length > 1 && b.accepting ? { top: c.topLabel, left: c.leftLabel } : axisLabels(c, gameForNums || b.game || b.games?.[0]);
     cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`);
     cells.push(html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${L.left}</div>`);
     cells.push(html`<div class="corner no-print" style="grid-row:1 / span 2;grid-column:1 / span 2">
@@ -213,7 +214,8 @@ export class SquaresView {
       }
     }
     return html`
-      ${b.games?.length > 1 ? html`<label class="game-picker no-print"><span>${b.digitsByGame ? 'Numbers for' : 'Showing'}</span>
+      ${b.games?.length > 1 && b.accepting ? html`<p class="notice info small no-print multi-pick-note">🎯 <b>Pick once, play all ${b.games.length} games.</b> Your squares stay in the same spot on every game${b.digitsMode === 'per_game' ? ' — new numbers are drawn for each game at the entry deadline' : ' with the same numbers'}.</p>` : ''}
+      ${b.games?.length > 1 && !b.accepting ? html`<label class="game-picker no-print"><span>${b.digitsByGame ? 'Numbers for' : 'Showing'}</span>
         <span class="gp-select"><select data-numgame-select aria-label="Show the numbers for game">${b.games.map((g, k) => html`<option value="${k}" ${k === gi ? 'selected' : ''}>Game ${k + 1} · ${g.away.abbr} @ ${g.home.abbr}${g.state === 'in' || g.state === 'half' ? ' · LIVE' : g.state === 'post' ? ' · Final' : ''}</option>`)}</select></span></label>` : ''}
       ${b.accepting ? html`<p class="small muted no-print" style="margin:0 0 .5rem">Tap gray squares to pick them, then tap <b>Continue</b> (up to ${c.maxPerOrder} at a time). Tap a taken square for details or to 👁 watch it.</p>` : ''}
       <div class="board-scroller">
@@ -389,7 +391,8 @@ export class SquaresView {
       const sel = [...this.selected].sort((a, z) => a - z);
       return html`<form class="checkout-form" novalidate>
         <div class="field"><span class="label">Your squares</span>
-          <div class="sel-list">${sel.map((i) => html`<span class="sel-pill">#${i + 1}<button type="button" data-remove="${i}" aria-label="Remove square ${i + 1}">✕</button></span>`)}</div></div>
+          <div class="sel-list">${sel.map((i) => html`<span class="sel-pill">#${i + 1}<button type="button" data-remove="${i}" aria-label="Remove square ${i + 1}">✕</button></span>`)}</div>
+          ${b.games?.length > 1 ? html`<span class="hint">These squares count in all ${b.games.length} games (${b.games.map((g) => `${g.away.abbr} @ ${g.home.abbr}`).join(', ')})${b.digitsMode === 'per_game' ? ', with different numbers each game' : ''}.</span>` : ''}</div>
         <div class="total-line"><span>${sel.length} × ${money(c.priceCents)}</span><b>${money(sel.length * c.priceCents)}</b></div>
         ${participantFields(c, { roster: b.roster || [] })}
         <p class="error-text" data-error role="alert"></p>
