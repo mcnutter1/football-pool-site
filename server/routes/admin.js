@@ -452,6 +452,18 @@ export function adminRoutes(db) {
 
   const itemTable = (c) => (c.type === 'squares' ? 'reservations' : 'pickem_entries');
 
+  // Dashboard to-do: every order across the team's pools with entries still awaiting payment.
+  r.get('/t/:t/unpaid', member, (req, res) => {
+    const rows = db.all(`SELECT o.id, o.contest_id, o.reference, o.full_name, o.phone, o.payment_method, o.created_at, c.title, c.slug, c.type,
+        COALESCE(r.n, 0) + COALESCE(p.n, 0) AS items, COALESCE(r.cents, 0) + COALESCE(p.cents, 0) AS due_cents, r.squares
+      FROM orders o JOIN contests c ON c.id = o.contest_id
+      LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents, GROUP_CONCAT(square_idx + 1, ', ') squares FROM reservations WHERE payment_status = 'unpaid' AND released_at IS NULL GROUP BY order_id) r ON r.order_id = o.id
+      LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents FROM pickem_entries WHERE payment_status = 'unpaid' AND released_at IS NULL GROUP BY order_id) p ON p.order_id = o.id
+      WHERE c.tenant_id = ? AND c.status != 'archived' AND c.is_demo = 0 AND (r.n > 0 OR p.n > 0)
+      ORDER BY o.created_at ASC LIMIT 200`, req.tenant.id);
+    res.json({ orders: rows.map((r) => ({ ...r })) });
+  });
+
   r.post('/t/:t/c/:id/payment', member, (req, res) => {
     const c = loadContest(req);
     const status = v.oneOf(req.body?.status, 'Payment status', ['paid', 'unpaid']);

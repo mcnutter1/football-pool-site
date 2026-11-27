@@ -562,3 +562,15 @@ test('venmo phone last-4 is validated, stored and shown to payers', async () => 
   assert.equal(b.contest.payment.venmoLast4, '4821');
   assert.equal((await patch('')).status, 200, 'can be cleared');
 });
+
+test('dashboard to-do lists unpaid orders across pools and clears once marked paid', async () => {
+  const r = await agent.get(`/api/admin/t/${T}/unpaid`);
+  assert.equal(r.status, 200);
+  assert.ok(r.body.orders.length > 0);
+  const o = r.body.orders[0];
+  assert.ok(o.due_cents > 0 && o.reference && o.title);
+  assert.equal((await agent.post(`/api/admin/t/${T}/c/${o.contest_id}/payment`).set('x-csrf-token', csrf).send({ status: 'paid', orderId: o.id })).status, 200);
+  const after = (await agent.get(`/api/admin/t/${T}/unpaid`)).body.orders;
+  assert.ok(!after.some((x) => x.id === o.id));
+  assert.equal((await request(app).get(`/api/admin/t/${T}/unpaid`)).status, 401);
+});

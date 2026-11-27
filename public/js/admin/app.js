@@ -67,7 +67,7 @@ function userMenu(btn) {
 // ---------------- Dashboard ----------------
 async function dashboard() {
   setView(html`<div class="page-loading"><div class="spinner"></div></div>`);
-  const { contests } = await api(`/admin/t/${T}/contests`);
+  const [{ contests }, unpaid] = await Promise.all([api(`/admin/t/${T}/contests`), api(`/admin/t/${T}/unpaid`).catch(() => ({ orders: [] }))]);
   const live = contests.filter((c) => c.status !== 'archived');
   const sold = live.reduce((a, c) => a + c.stats.sold, 0);
   const collected = live.reduce((a, c) => a + c.stats.collectedCents, 0);
@@ -84,6 +84,7 @@ async function dashboard() {
         <li class="${contests.some((c) => c.status === 'open' && !c.isDemo) ? 'done' : ''}">Open it and share the link</li>
       </ul>
       <div class="row"><a class="btn" href="${ROOT}/contests/new" data-link>Create a pool</a><a class="btn btn-ghost" href="${ROOT}/branding" data-link>Set up branding</a></div></div>` : ''}
+    ${unpaidCard(unpaid.orders)}
     <div class="page-head"><div><h1>Pools</h1><p class="muted" style="margin:0">${t.name}</p></div>
       <div class="actions"><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>＋ New pool</a></div></div>
     <div class="kpis">
@@ -106,6 +107,35 @@ async function dashboard() {
     })}</div>` : html`<div class="empty card"><div class="big">🏈</div><h2>No pools yet</h2><p>Create a squares board or pick'em in a couple of minutes.</p><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>Create your first pool</a></div>`}
   `);
 }
+
+function unpaidCard(orders) {
+  if (!orders.length) return '';
+  const total = orders.reduce((a, o) => a + o.due_cents, 0);
+  const show = orders.slice(0, 8);
+  const ago = (iso) => { const h = Math.round((Date.now() - new Date(iso)) / 36e5); return h < 1 ? 'just now' : h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`; };
+  return html`<div class="card todo-card"><div class="row between" style="align-items:center;margin-bottom:.5rem">
+      <h3 class="card-title" style="margin:0">💰 To do: confirm payments <span class="chip">${orders.length}</span></h3><span class="small muted">${money(total)} outstanding</span></div>
+    <div class="todo-list">${show.map((o) => html`<div class="todo-item" data-todo="${o.id}">
+      <div class="ti-main"><b>${o.full_name}</b> <span class="muted small">· ${o.title}</span>
+        <div class="small muted">${o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${o.squares}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`} · ${o.payment_method === 'venmo' ? 'Venmo' : o.payment_method === 'cash' ? 'Cash' : 'Other'} · <span class="mono">${o.reference}</span> · ${ago(o.created_at)}</div></div>
+      <b class="ti-amt">${money(o.due_cents)}</b>
+      <div class="ti-actions"><button class="btn btn-sm btn-primary" data-mark-paid="${o.id}" data-contest="${o.contest_id}">✓ Paid</button>
+        <a class="btn btn-sm btn-ghost" href="${ROOT}/contests/${o.contest_id}?tab=entries" data-link>View</a></div>
+    </div>`)}</div>
+    ${orders.length > show.length ? html`<p class="small muted" style="margin:.6rem 0 0">+ ${orders.length - show.length} more — open a pool's Entries tab to see them all.</p>` : ''}
+  </div>`;
+}
+
+on(document, 'click', '[data-mark-paid]', async (_e, b) => {
+  b.disabled = true;
+  try {
+    await api(`/admin/t/${T}/c/${b.dataset.contest}/payment`, { method: 'POST', body: { status: 'paid', orderId: Number(b.dataset.markPaid) } });
+    const row = b.closest('[data-todo]');
+    row?.classList.add('done');
+    toast('Marked paid — the board turns green', 'ok');
+    setTimeout(() => { if (location.pathname.replace(/\/$/, '') === ROOT) route(); }, 700);
+  } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+});
 
 // ---------------- Branding ----------------
 async function branding() {

@@ -876,3 +876,14 @@ p { margin: 0 0 .8em; }
 
 .venmo-last4 { margin: .5rem auto; padding: .45rem .7rem; max-width: 28rem; border-radius: 10px; background: #E8F4FF; color: #00468B; font-size: .85rem; text-align: center; }
 .venmo-last4 b { font-size: 1.05rem; letter-spacing: .12em; }
+
+/* Dashboard payment to-do */
+.todo-card { margin-bottom: 1.25rem; border-left: 5px solid var(--warn, #f59e0b); }
+.todo-list { display: grid; gap: .4rem; }
+.todo-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .4rem .9rem; align-items: center; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: opacity .3s; }
+.todo-item.done { opacity: .35; }
+.todo-item .ti-main { min-width: 0; }
+.todo-item .ti-main > b { overflow-wrap: anywhere; }
+.todo-item .ti-amt { font-family: var(--font-head); font-size: 1.1rem; }
+.todo-item .ti-actions { display: flex; gap: .35rem; }
+@media (max-width: 560px) { .todo-item { grid-template-columns: minmax(0, 1fr) auto; } .todo-item .ti-actions { grid-column: 1 / -1; } .todo-item .ti-actions .btn { flex: 1; } }
