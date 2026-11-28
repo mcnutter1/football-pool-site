@@ -15,6 +15,7 @@ export function shell({ title, description = '', branding = PLATFORM_BRANDING, e
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="google-adsense-account" content="ca-pub-0128079993284476">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="theme-color" content="${esc(b.dark)}">
