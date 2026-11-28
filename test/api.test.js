@@ -743,4 +743,7 @@ test('platform settings: secrets are encrypted at rest and masked, values apply 
   await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ legal_email: 'privacy@localhost', inbound_topic_arns: 'arn:aws:sns:us-east-1:123456789012:teampoolhub-inbound' });
   assert.deepEqual(config.inboundTopicArns, ['arn:aws:sns:us-east-1:123456789012:teampoolhub-inbound']);
   assert.equal((await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ inbound_topic_arns: 'nope' })).status, 400);
+  // Subscription ARNs copied from the SNS console are accepted and reduced to the topic ARN.
+  await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ inbound_topic_arns: 'arn:aws:sns:us-east-1:513139407239:privacy-email-sns:85cecce0-6ec0-46a3-bc3d-5d324c94adfa' });
+  assert.deepEqual(config.inboundTopicArns, ['arn:aws:sns:us-east-1:513139407239:privacy-email-sns']);
 });

@@ -119,7 +119,9 @@ export function save(db, section, body, actor) {
       if (k === 'access_key_id' && !/^[A-Z0-9]{16,128}$/.test(v)) throw badRequest('Access key ID looks wrong — it starts with AKIA…');
       if (k === 'bucket' && v && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v)) throw badRequest('Bucket name looks wrong');
       if (k === 'prefix' && v && !/^[\w\-./]*$/.test(v)) throw badRequest('Prefix may only contain letters, numbers, - _ . /');
-      if (k === 'inbound_topic_arns' && list(v).some((a) => !/^arn:aws:sns:[a-z0-9-]+:\d{12}:[\w-]+$/.test(a))) throw badRequest('Topic ARN looks wrong — arn:aws:sns:region:account:name');
+      // A pasted subscription ARN (topic ARN + ":<uuid>") is reduced to its topic ARN.
+      if (k === 'inbound_topic_arns') v = [...new Set(list(v).map((a) => a.replace(/:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, '')))].join(',');
+      if (k === 'inbound_topic_arns' && list(v).some((a) => !/^arn:aws:sns:[a-z0-9-]+:\d{12}:[\w-]+$/.test(a))) throw badRequest('Topic ARN looks wrong — use the topic ARN, e.g. arn:aws:sns:us-east-1:123456789012:my-topic');
       db.run(`INSERT INTO platform_settings(key, value, updated_at, updated_by) VALUES (?,?,?,?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`, key, f.type === 'secret' ? encrypt(v) : v, now, actor);
       changed.push(k);
