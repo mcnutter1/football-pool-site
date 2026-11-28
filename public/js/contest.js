@@ -113,10 +113,16 @@ function infoSection(b) {
 
 function render() {
   const b = state.board;
+  const y = window.scrollY;
+  const sc = $('.board-scroller');
+  const sx = sc ? [sc.scrollLeft, sc.scrollTop] : null;
   $('#scorebug').innerHTML = String(scorebug(b));
   state.view.update(b);
   renderMine();
   if (state.overlay?.kind === 'info') state.overlay.s.setBody(infoOverlay(b));
+  const sc2 = $('.board-scroller');
+  if (sc2 && sx) [sc2.scrollLeft, sc2.scrollTop] = sx;
+  if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
 }
 
 function infoOverlay(b) {
@@ -177,9 +183,15 @@ function openOverlay(kind) {
   if (kind === 'mine') refreshMine();
 }
 
+const boardSig = (b) => JSON.stringify({ ...b, serverTime: undefined });
+
 export async function refresh() {
   const b = await api(API);
   if (b.revision < state.rev) return;
+  // Polling and reconnects often return identical data; re-rendering would only disturb the user.
+  const sig = boardSig(b);
+  if (sig === state.sig) return;
+  state.sig = sig;
   state.rev = b.revision;
   state.board = b;
   render();
@@ -201,6 +213,7 @@ async function init() {
     const b = await api(API);
     state.board = b;
     state.rev = b.revision;
+    state.sig = boardSig(b);
     frame(b);
     const ctx = { api: API, refresh, refreshMine, setTab, onWatchChange: () => state.alerts?.syncWatch(), get board() { return state.board; } };
     state.view = b.contest.type === 'squares' ? new SquaresView(ctx) : new PickemView(ctx);

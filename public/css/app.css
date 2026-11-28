@@ -887,6 +887,12 @@ p { margin: 0 0 .8em; }
 .deadline-bar .db-icon { font-size: 1.1rem; }
 .deadline-bar .db-left { margin-left: auto; font-weight: 800; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; padding: .2rem .55rem; border-radius: 999px; background: var(--dark); color: var(--dark-ink); white-space: nowrap; }
 .deadline-bar .db-left.soon { background: #b91c1c; color: #fff; }
+.pick-strip { margin: 0 0 .6rem; padding: .5rem .75rem; border-radius: 12px; background: var(--surface); border: 1.5px solid var(--line); border-left: 5px solid var(--brand); display: grid; gap: .3rem; }
+.pick-strip .ps-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.pick-strip .ps-when { flex: 1 1 auto; min-width: 0; font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-strip .db-left { flex: none; font-weight: 800; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; padding: .18rem .5rem; border-radius: 999px; background: var(--dark); color: var(--dark-ink); white-space: nowrap; }
+.pick-strip .db-left.soon { background: #b91c1c; color: #fff; }
+.pick-strip .ps-help { margin: 0; font-size: .8rem; color: var(--ink-2); line-height: 1.35; }
 
 .venmo-last4 { margin: .5rem auto; padding: .45rem .7rem; max-width: 28rem; border-radius: 10px; background: #E8F4FF; color: #00468B; font-size: .85rem; text-align: center; }
 .venmo-last4 b { font-size: 1.05rem; letter-spacing: .12em; }
