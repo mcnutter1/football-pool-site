@@ -9,7 +9,7 @@ const PERIOD_LABEL = { q1: '1st Quarter', q2: 'Halftime', q3: '3rd Quarter', fin
 export async function contestPage(id) {
   feed?.close();
   const params = new URLSearchParams(location.search);
-  const st = { tab: params.get('tab') || 'board', data: null, orders: null, filter: { q: '', status: '', method: '' }, adminSel: new Set(), audit: null };
+  const st = { tab: ({ demo: 'game', audit: 'game' })[params.get('tab')] || params.get('tab') || 'board', data: null, orders: null, filter: { q: '', status: '', method: '' }, adminSel: new Set(), audit: null };
   const API = `/admin/t/${T}/c/${id}`;
   const root = view();
 
@@ -48,7 +48,7 @@ export async function contestPage(id) {
 
   const tabs = () => [
     ['board', isSq() ? 'Board' : 'Standings'], ['entries', `Entries (${c().stats.sold})`], ['game', isSq() ? 'Game & scores' : 'Games & scores'],
-    ['settings', 'Settings'], ['payouts', 'Winners & payouts'], ['demo', c().isDemo ? '🧪 Simulator' : 'Demo'], ['share', 'Share & print'], ['audit', '✓ Score audit'], ['activity', 'Activity'],
+    ['settings', 'Settings'], ['payouts', 'Winners & payouts'], ['share', 'Share & print'], ['activity', 'Activity'],
   ];
 
   function head() {
@@ -79,12 +79,12 @@ export async function contestPage(id) {
   }
 
   function render() {
-    const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, demo: demoTab, share: shareTab, audit: auditTab, activity: activityTab }[st.tab] || boardTab;
+    const body = { board: boardTab, entries: entriesTab, game: gameTab, settings: settingsTab, payouts: payoutsTab, share: shareTab, activity: activityTab }[st.tab] || boardTab;
     setViewKeepScroll(html`${head()}<div id="tab-body">${body()}</div>`);
     if (st.tab === 'settings') updatePayoutPreview();
     if (st.tab === 'settings' && !st.members) api(`/admin/t/${T}/members`).then((r) => { st.members = r; if (st.tab === 'settings') rerenderNotify(); }).catch(() => {});
     if (st.tab === 'activity' && !st.members) api(`/admin/t/${T}/members`).then((r) => { st.members = r; }).catch(() => {});
-    if (st.tab === 'audit' && !st.scoring) loadScoring();
+    if (st.tab === 'game' && !st.scoring) loadScoring();
     if (st.tab === 'activity' && !st.audit) api(`${API}/audit`).then((r) => { st.audit = r.log; if (st.tab === 'activity') render(); });
   }
   function setViewKeepScroll(h) {
@@ -271,7 +271,7 @@ export async function contestPage(id) {
             <button class="btn btn-primary" type="submit" style="align-self:flex-end">Save score</button></div>
           <p class="small muted" style="margin-top:.5rem">Winners for each quarter are calculated from the cumulative score at the end of that quarter.</p>
         </form>` : ''}
-      ${g.provider === 'sim' ? html`<p class="small">Control this game from the <a href="#" data-tab="demo">Simulator</a> tab.</p>` : ''}
+      ${g.provider === 'sim' ? html`<p class="small muted">Simulated game — control it with the simulator above.</p>` : ''}
     </div>`;
   }
 
@@ -279,10 +279,12 @@ export async function contestPage(id) {
     const games = st.data.games;
     const canChange = c().status !== 'final' && !(c().type === 'pickem' && c().stats.sold);
     return html`${isSq() && !c().isDemo ? html`<div class="notice info small" style="margin-bottom:1rem">Board axes: <b>${c().settings.top_label}</b> (top) = ${c().settings.top_side} team · <b>${c().settings.left_label}</b> (side) = ${c().settings.top_side === 'away' ? 'home' : 'away'} team. Change in Settings if needed.</div>` : ''}
+      ${c().isDemo ? html`<div style="margin-bottom:1rem">${demoTab()}</div>` : ''}
       <div class="stack">${games.map(gameCard)}</div>
       ${canChange && !c().isDemo ? html`<div class="card" style="margin-top:1rem"><h3 class="card-title">${isSq() ? 'Link to a live game' : 'Change games'}</h3>
         <p class="small muted">${isSq() ? 'Once the matchup is set (e.g. after the conference championships), pick it here and live scoring takes over. Reservations and numbers are kept.' : 'You can change the slate until the first entry is submitted.'}</p>
-        <button class="btn btn-dark" data-action="link-game">${isSq() ? 'Choose live game…' : 'Pick games…'}</button></div>` : ''}`;
+        <button class="btn btn-dark" data-action="link-game">${isSq() ? 'Choose live game…' : 'Pick games…'}</button></div>` : ''}
+      ${c().isDemo ? '' : html`<div style="margin-top:1.25rem">${auditTab()}</div>`}`;
   }
 
   // ---------------- Settings ----------------
@@ -442,11 +444,6 @@ export async function contestPage(id) {
   // ---------------- Demo / simulator ----------------
   function demoTab() {
     const k = c();
-    if (!k.isDemo) {
-      return html`<div class="card"><h3 class="card-title">🧪 Practice with a demo copy</h3>
-        <p>Create a private copy of this pool with a <b>simulated game</b>. Fill it with fake fans, draw numbers, and run a whole game in about a minute to see how winners are crowned — without touching your real pool.</p>
-        <button class="btn btn-primary" data-action="demo-copy">Create demo copy</button></div>`;
-    }
     const games = st.data.games;
     return html`<div class="sim-panel"><h3>🧪 Game simulator</h3>
       <p class="small" style="opacity:.85">Open the <a href="${k.url}" target="_blank" rel="noopener" style="color:#facc15">public page ↗</a> on your phone and watch it update live while you run the game.</p>
@@ -479,7 +476,7 @@ export async function contestPage(id) {
 
   async function loadScoring() {
     try { st.scoring = await api(`${API}/scoring-audit`); } catch (err) { st.scoring = { error: err.message }; }
-    if (st.tab === 'audit') render();
+    if (st.tab === 'game') render();
   }
 
   function auditTab() {
@@ -876,9 +873,6 @@ export async function contestPage(id) {
   on(root, 'change', '[data-paidout]', async (_e, el) => {
     await api(`${API}/results/${el.dataset.paidout}/paid-out`, { method: 'POST', body: { paid: el.checked } }).catch((err) => toast(err.message, 'err'));
     await reload();
-  });
-  on(root, 'click', '[data-action=demo-copy]', async () => {
-    try { const r = await api(`${API}/demo-copy`, { method: 'POST' }); toast('Demo copy created', 'ok'); navigate(`/contests/${r.contest.id}?tab=demo`); } catch (err) { toast(err.message, 'err'); }
   });
   on(root, 'click', '[data-sim]', async (_e, b) => {
     const body = { action: b.dataset.sim, gameId: b.dataset.game ? Number(b.dataset.game) : undefined, speed: b.dataset.speed, side: b.dataset.side, points: b.dataset.pts ? Number(b.dataset.pts) : undefined };

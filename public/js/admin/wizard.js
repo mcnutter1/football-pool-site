@@ -343,7 +343,7 @@ export function wizard() {
       : s.games.map((g) => ({ provider: 'espn', league: g.league, eventId: g.eventId, name: g.notes || '' }));
     const r = await api(`/admin/t/${T}/contests`, { method: 'POST', body: { type, title: d.title, slug: d.slug || undefined, settings, games, isDemo: s.demo } });
     toast(s.demo ? 'Demo pool created — try the simulator!' : 'Pool created as a draft', 'ok');
-    navigate(`/contests/${r.contest.id}${s.demo ? '?tab=demo' : ''}`);
+    navigate(`/contests/${r.contest.id}${s.demo ? '?tab=game' : ''}`);
   };
 
   draw();
