@@ -747,3 +747,32 @@ test('platform settings: secrets are encrypted at rest and masked, values apply 
   await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ inbound_topic_arns: 'arn:aws:sns:us-east-1:513139407239:privacy-email-sns:85cecce0-6ec0-46a3-bc3d-5d324c94adfa' });
   assert.deepEqual(config.inboundTopicArns, ['arn:aws:sns:us-east-1:513139407239:privacy-email-sns']);
 });
+
+test('contributors: one email used for different people stays separate, linked, with per-person activity', async () => {
+  const shared = 'family@example.com';
+  const cr = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Shared Email Pool', slug: 'shared-email',
+    settings: { deadline: FUTURE_DL, price_cents: 1000, payment: { methods: ['cash'] } },
+    games: [{ provider: 'manual', name: 'G', home: { name: 'H' }, away: { name: 'A' } }],
+  });
+  assert.equal(cr.status, 201, JSON.stringify(cr.body));
+  const cid = cr.body.contest.id;
+  const order = (name, ref, squares) => {
+    const { id } = db.run("INSERT INTO orders(contest_id, reference, full_name, phone, email, display_name, payment_method, amount_cents) VALUES (?,?,?,?,?,?, 'cash', ?)",
+      cid, ref, name, '(732) 740-2397', shared, name, squares.length * 1000);
+    for (const sq of squares) db.run('INSERT INTO reservations(contest_id, order_id, square_idx, amount_cents) VALUES (?,?,?,1000)', cid, id, sq);
+  };
+  order('Bill Reynolds', 'SHRD-0001', [60]);
+  order('Alexis Jaskowski', 'SHRD-0002', [61, 62, 63]);
+  const { contributors } = (await agent.get(`/api/admin/t/${T}/contributors`)).body;
+  const bill = contributors.find((p) => p.name === 'Bill Reynolds');
+  const alexis = contributors.find((p) => p.name === 'Alexis Jaskowski');
+  assert.equal(bill.items, 1);
+  assert.equal(bill.owedCents, 1000);
+  assert.equal(alexis.items, 3);
+  assert.deepEqual(bill.sharedWith, ['Alexis Jaskowski']);
+  assert.deepEqual(alexis.sharedWith, ['Bill Reynolds']);
+  assert.equal(bill.orders.length, 1);
+  assert.equal(bill.orders[0].squares, '61');
+  assert.equal(bill.orders[0].reference, 'SHRD-0001');
+});

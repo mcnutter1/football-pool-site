@@ -176,15 +176,34 @@ async function contributors() {
   };
   const tableHtml = () => {
     const r = rows();
-    return r.length ? html`<div class="table-wrap"><table class="table cards contrib-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Pools</th><th>Spent</th><th>Winnings</th><th>Last entry</th></tr></thead><tbody>
-      ${r.map((p) => html`<tr><td data-label="Name"><b>${p.name}</b></td>
-        <td data-label="Email">${p.email ? html`<a href="mailto:${p.email}">${p.email}</a>` : html`<span class="muted">—</span>`}</td>
-        <td data-label="Phone">${p.phone ? html`<a href="tel:${p.phone.replace(/[^\d+]/g, '')}">${p.phone}</a>` : html`<span class="muted">—</span>`}</td>
-        <td data-label="Pools">${p.pools} <span class="small muted">(${p.items} entr${p.items === 1 ? 'y' : 'ies'})</span></td>
+    return r.length ? html`<div class="table-wrap"><table class="table cards contrib-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Pools</th><th>Spent</th><th>Winnings</th><th>Last entry</th><th></th></tr></thead><tbody>
+      ${r.map((p) => html`<tr class="contrib-row" data-contrib="${list.indexOf(p)}" tabindex="0" role="button" aria-label="Details for ${p.name}"><td data-label="Name"><b>${p.name}</b>${p.sharedWith.length ? html`<div class="small muted">🔗 Same ${p.email ? 'email' : 'phone'} as ${p.sharedWith.join(', ')}</div>` : ''}</td>
+        <td data-label="Email">${p.email || html`<span class="muted">—</span>`}</td>
+        <td data-label="Phone">${p.phone || html`<span class="muted">—</span>`}</td>
+        <td data-label="Pools">${p.pools} <span class="small muted">(${p.items} ${p.orders[0]?.type === 'pickem' ? `entr${p.items === 1 ? 'y' : 'ies'}` : `square${p.items === 1 ? '' : 's'}`})</span></td>
         <td data-label="Spent"><b>${money(p.spentCents)}</b>${p.owedCents ? html`<div class="small muted">${money(p.owedCents)} unpaid</div>` : ''}</td>
         <td data-label="Winnings">${p.wonCents ? html`<b style="color:var(--ok)">${money(p.wonCents)}</b>` : html`<span class="muted">—</span>`}</td>
-        <td data-label="Last entry" class="small">${fmtDate(p.lastSeen, { dateStyle: 'medium' })}</td></tr>`)}
+        <td data-label="Last entry" class="small">${fmtDate(p.lastSeen, { dateStyle: 'medium' })}</td><td class="actions-cell"><span class="act-go" aria-hidden="true">›</span></td></tr>`)}
     </tbody></table></div>` : html`<p class="muted">No contributors match.</p>`;
+  };
+  const detail = (p) => {
+    const s = sheet({
+      title: p.name, wide: true,
+      body: html`<div class="stack">
+        <dl class="kv">${p.email ? html`<dt>Email</dt><dd style="overflow-wrap:anywhere"><a href="mailto:${p.email}">${p.email}</a></dd>` : ''}${p.phone ? html`<dt>Phone</dt><dd><a href="tel:${p.phone.replace(/[^\d+]/g, '')}">${p.phone}</a></dd>` : ''}
+          <dt>Paid</dt><dd style="color:var(--ok)">${money(p.spentCents)}</dd>${p.owedCents ? html`<dt>Unpaid</dt><dd style="color:var(--warn)">${money(p.owedCents)}</dd>` : ''}${p.wonCents ? html`<dt>Winnings</dt><dd>${money(p.wonCents)}</dd>` : ''}
+          <dt>First entry</dt><dd>${fmtDate(p.firstSeen, { dateStyle: 'medium' })}</dd></dl>
+        ${p.sharedWith.length ? html`<p class="notice info small" style="margin:0">🔗 This ${p.email ? 'email' : 'phone'} was also used for: <b>${p.sharedWith.join(', ')}</b>. They're listed separately so each person's squares and totals stay accurate.</p>` : ''}
+        <h4 style="margin:.25rem 0 0">Activity (${p.orders.length})</h4>
+        <div class="contrib-orders">${p.orders.map((o) => html`<a class="co-item ${o.released ? 'is-released' : o.owedCents ? 'is-unpaid' : 'is-paid'}" href="${ROOT}/contests/${o.contestId}?tab=entries${o.released ? '' : `&order=${o.id}`}" data-link>
+          <div class="co-top"><b class="ellipsis">${o.contest}</b><b>${money(o.paidCents + o.owedCents)}</b></div>
+          <div class="small">${o.released ? html`<span class="muted">Released</span>` : o.type === 'squares' ? html`Square${o.items === 1 ? '' : 's'} <b>#${o.squares.split(', ').join(', #')}</b>` : o.entries}${o.player ? html` · 🧢 ${o.player}` : ''}</div>
+          <div class="small muted">${fmtDate(o.createdAt, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${o.method === 'venmo' ? 'Venmo' : o.method === 'cash' ? 'Cash' : 'Other'} · <span class="mono">${o.reference}</span>
+            ${o.released ? '' : o.owedCents && o.paidCents ? html` · <span class="pay-badge unpaid">${money(o.owedCents)} unpaid</span>` : o.owedCents ? html` · <span class="pay-badge unpaid">Unpaid</span>` : html` · <span class="pay-badge paid">Paid</span>`}</div>
+          ${o.won ? html`<div class="small" style="color:var(--ok);font-weight:700">🏆 Won ${o.won} · ${money(o.wonCents)}</div>` : ''}</a>`)}</div>
+      </div>`,
+    });
+    s.el.addEventListener('click', (e) => { if (e.target.closest('a[data-link]')) s.close(); });
   };
   setView(html`<div class="page-head"><div><h1>Contributors</h1><p class="muted" style="margin:0">Everyone who has entered your pools — owners only.</p></div>
       <div class="actions"><button class="btn" data-action="export-contrib">⬇ Export CSV</button></div></div>
@@ -198,15 +217,17 @@ async function contributors() {
       <div class="filters"><input class="input" type="search" placeholder="Search name, email or phone" data-contrib-q style="flex:1 1 14rem">
         <select class="input" data-contrib-sort style="width:auto"><option value="spent">Top spenders</option><option value="won">Top winners</option><option value="recent">Most recent</option><option value="name">Name A–Z</option></select></div>
       <div id="contrib-table">${tableHtml()}</div>
-      <p class="small muted" style="margin:.75rem 0 0">Entries are grouped by email (or phone when there's no email). Use this list respectfully — only contact people about your team's pools.</p>
+      <p class="small muted" style="margin:.75rem 0 0">Each person is listed by name + email (or phone). When one email or phone is used for several people, each still gets their own row, marked 🔗. Tap anyone to see all their entries. Use this list respectfully — only contact people about your team's pools.</p>
     </div>`);
   const redraw = () => { $('#contrib-table').innerHTML = String(tableHtml()); };
+  on(view(), 'click', '[data-contrib]', (_e, el) => detail(list[Number(el.dataset.contrib)]));
+  on(view(), 'keydown', '[data-contrib]', (e, el) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); detail(list[Number(el.dataset.contrib)]); } });
   on(view(), 'input', '[data-contrib-q]', (_e, el) => { st.q = el.value; redraw(); });
   on(view(), 'change', '[data-contrib-sort]', (_e, el) => { st.sort = el.value; redraw(); });
   on(view(), 'click', '[data-action=export-contrib]', () => {
     const cell = (v) => { const s = String(v ?? ''); const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
-    const lines = [['Name', 'Email', 'Phone', 'Pools', 'Entries', 'Spent', 'Unpaid', 'Winnings', 'First entry', 'Last entry']]
-      .concat(rows().map((p) => [p.name, p.email, p.phone, p.pools, p.items, (p.spentCents / 100).toFixed(2), (p.owedCents / 100).toFixed(2), (p.wonCents / 100).toFixed(2), p.firstSeen.slice(0, 10), p.lastSeen.slice(0, 10)]));
+    const lines = [['Name', 'Email', 'Phone', 'Pools', 'Entries', 'Spent', 'Unpaid', 'Winnings', 'First entry', 'Last entry', 'Shares contact with']]
+      .concat(rows().map((p) => [p.name, p.email, p.phone, p.pools, p.items, (p.spentCents / 100).toFixed(2), (p.owedCents / 100).toFixed(2), (p.wonCents / 100).toFixed(2), p.firstSeen.slice(0, 10), p.lastSeen.slice(0, 10), p.sharedWith.join('; ')]));
     const blob = new Blob([lines.map((l) => l.map(cell).join(',')).join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
