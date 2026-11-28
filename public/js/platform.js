@@ -1,9 +1,9 @@
 // Platform admin console: every team, account, contributor and the shared inbox.
-import { $, api, html, loadMe, toast, on, fmtDate, money, sheet, confirmDialog } from './core.js';
+import { $, api, html, raw, loadMe, toast, on, fmtDate, money, sheet, confirmDialog } from './core.js';
 
 const app = $('#app');
-const TABS = [['overview', '📊 Overview'], ['teams', '🏟 Teams'], ['users', '👤 Accounts'], ['contributors', '📇 Contributors'], ['inbox', '✉️ Inbox']];
-const st = { tab: 'overview', q: '', data: {}, me: null, archived: false };
+const TABS = [['overview', '📊 Overview'], ['teams', '🏟 Teams'], ['users', '👤 Accounts'], ['contributors', '📇 Contributors'], ['inbox', '✉️ Inbox'], ['settings', '⚙️ Settings']];
+const st = { tab: 'overview', q: '', data: {}, me: null, archived: false, open: new Set(['ses']) };
 
 const tabFromHash = () => (TABS.some(([k]) => `#${k}` === location.hash) ? location.hash.slice(1) : 'overview');
 const csvCell = (v) => { const s = String(v ?? ''); const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
@@ -207,11 +207,139 @@ async function messageSheet(id) {
   refresh();
 }
 
+// ---------------- Settings ----------------
+const bytes = (n) => (n == null ? '—' : n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const domainOf = () => location.hostname.replace(/^www\./, '');
+const codeBlock = (title, code) => html`<div class="code-block"><div class="cb-head"><span>${title}</span><button type="button" class="btn btn-xs" data-copy-code>Copy</button></div><pre>${code}</pre></div>`;
+const sourceTag = (f) => (f.source === 'saved' ? html`<span class="chip chip-open">Saved here</span>` : f.source === 'env' ? html`<span class="chip">From server env</span>` : html`<span class="chip chip-draft">Not set</span>`);
+
+function field(section, key, f, opts = {}) {
+  const id = `${section}-${key}`;
+  const clear = f.source === 'saved' ? html`<button type="button" class="link-btn small" data-clear="${section}:${key}">Reset</button>` : '';
+  if (f.type === 'bool') {
+    return html`<label class="check setting-row"><input type="checkbox" name="${key}" ${f.value ? 'checked' : ''}> <span><b>${f.label}</b>${opts.hint ? html`<small>${opts.hint}</small>` : ''}</span></label>`;
+  }
+  const secret = f.type === 'secret';
+  const isKey = key === 'access_key_id';
+  const value = secret || isKey ? '' : f.type === 'list' ? f.value.join(', ') : f.value ?? '';
+  const ph = secret ? (f.isSet ? `${f.hint} — leave blank to keep` : 'Paste secret access key') : isKey ? (f.isSet ? `${f.value} — leave blank to keep` : 'AKIA…') : opts.placeholder || '';
+  return html`<label class="field" for="${id}"><span class="row between" style="gap:.4rem"><span>${f.label}</span><span class="row" style="gap:.35rem">${sourceTag(f)}${clear}</span></span>
+    <input id="${id}" name="${key}" value="${value}" placeholder="${ph}" ${secret ? raw('type="password" autocomplete="new-password"') : raw('autocomplete="off"')} ${f.type === 'int' ? raw('inputmode="numeric"') : ''} spellcheck="false">
+    ${opts.hint ? html`<span class="hint">${opts.hint}</span>` : ''}</label>`;
+}
+
+function sesPolicies(s) {
+  const region = s.fields.region.value || 'us-east-1';
+  const dom = domainOf();
+  return {
+    send: JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{
+        Sid: 'TeamPoolHubSendEmail', Effect: 'Allow', Action: ['ses:SendEmail', 'ses:SendRawEmail'],
+        Resource: [`arn:aws:ses:${region}:<ACCOUNT_ID>:identity/${dom}`, `arn:aws:ses:${region}:<ACCOUNT_ID>:configuration-set/*`],
+        Condition: { StringLike: { 'ses:FromAddress': `*@${dom}` } },
+      }],
+    }, null, 2),
+    topic: JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{
+        Sid: 'AllowSESPublish', Effect: 'Allow', Principal: { Service: 'ses.amazonaws.com' }, Action: 'SNS:Publish',
+        Resource: `arn:aws:sns:${region}:<ACCOUNT_ID>:teampoolhub-inbound`, Condition: { StringEquals: { 'AWS:SourceAccount': '<ACCOUNT_ID>' } },
+      }],
+    }, null, 2),
+  };
+}
+
+function s3Policy(s) {
+  const bucket = s.fields.bucket.value || '<BUCKET>';
+  const prefix = (s.fields.prefix.value || '').replace(/^\/+/, '');
+  return JSON.stringify({
+    Version: '2012-10-17',
+    Statement: [{ Sid: 'TeamPoolHubBackups', Effect: 'Allow', Action: ['s3:PutObject', 's3:GetObject'], Resource: `arn:aws:s3:::${bucket}/${prefix}*` }],
+  }, null, 2);
+}
+
+function settings() {
+  const d = st.data.settings;
+  const ses = d.ses;
+  const s3 = d.s3;
+  const P = sesPolicies(ses);
+  const dom = domainOf();
+  const region = ses.fields.region.value || 'us-east-1';
+  const last = d.backups.find((b) => b.status === 'ok');
+  const sec = (key, icon, title, status, body) => html`<details class="card settings-sec" data-sec="${key}" ${st.open.has(key) ? 'open' : ''}>
+    <summary><span class="ss-ico">${icon}</span><span class="ss-title"><b>${title}</b><small>${status}</small></span><span class="ss-chev" aria-hidden="true">›</span></summary>
+    <div class="ss-body">${body}</div></details>`;
+  return html`<p class="muted small" style="margin-top:0">Platform-wide AWS settings. Secrets are encrypted in the database with a key kept only on the server (<span class="mono">${d.keyFile}</span>) and are never shown again after saving. Values marked <b>From server env</b> come from <span class="mono">/etc/teampoolhub/teampoolhub.env</span> until you save them here.</p>
+    ${sec('ses', '✉️', 'Email — Amazon SES', ses.enabled ? `Sending from ${ses.fields.from_email.value} · ${region}${ses.fields.inbound_topic_arns.isSet ? ' · inbox receiving on' : ' · inbox receiving not set up'}` : 'Not configured — emails are only logged', html`
+      <form class="settings-form" data-settings="ses" novalidate>
+        <div class="grid-2">${field('ses', 'region', ses.fields.region, { placeholder: 'us-east-1' })}${field('ses', 'from_email', ses.fields.from_email, { placeholder: `TeamPoolHub <no-reply@${dom}>`, hint: 'Must be on a domain verified in SES.' })}</div>
+        <div class="grid-2">${field('ses', 'access_key_id', ses.fields.access_key_id)}${field('ses', 'secret_access_key', ses.fields.secret_access_key)}</div>
+        <div class="grid-2">${field('ses', 'legal_email', ses.fields.legal_email, { placeholder: `privacy@${dom}`, hint: 'Shown on the Privacy Policy; replies from the inbox come from here.' })}
+          ${field('ses', 'inbound_topic_arns', ses.fields.inbound_topic_arns, { placeholder: `arn:aws:sns:${region}:123456789012:teampoolhub-inbound`, hint: 'Only SNS messages from these topics are accepted.' })}</div>
+        <div class="row" style="gap:.5rem"><button class="btn btn-primary" type="submit">Save email settings</button><button type="button" class="btn" data-test="ses" ${ses.enabled ? '' : 'disabled'}>Send test email to me</button></div>
+      </form>
+      <details class="sub"><summary>IAM policy — sending</summary>
+        <p class="small">Create an IAM user (e.g. <span class="mono">teampoolhub-ses</span>) with <b>only</b> this policy, then create an access key for it. Replace <span class="mono">&lt;ACCOUNT_ID&gt;</span> with your 12-digit AWS account ID.</p>
+        ${codeBlock('teampoolhub-ses-send.json', P.send)}</details>
+      <details class="sub"><summary>Setup — sending email</summary><ol class="steps small">
+        <li>AWS console → <b>Amazon SES</b> (region <b>${region}</b>) → <b>Identities</b> → <b>Create identity</b> → Domain <span class="mono">${dom}</span>. Turn on <b>Easy DKIM</b> and publish the 3 CNAME records (Route 53 can add them automatically).</li>
+        <li>Optional but recommended: set a <b>custom MAIL FROM</b> domain (e.g. <span class="mono">mail.${dom}</span>) and add the MX + SPF records it shows, so mail passes DMARC alignment.</li>
+        <li>Add a DMARC record: TXT <span class="mono">_dmarc.${dom}</span> → <span class="mono">v=DMARC1; p=quarantine; rua=mailto:${ses.fields.legal_email.value || `privacy@${dom}`}</span></li>
+        <li>New accounts start in the SES <b>sandbox</b> (can only send to verified addresses). Under <b>Account dashboard</b>, choose <b>Request production access</b> — describe transactional mail (receipts, sign-in links, alerts).</li>
+        <li>IAM → <b>Users</b> → <b>Create user</b> <span class="mono">teampoolhub-ses</span> (no console access) → attach the policy above → <b>Security credentials</b> → <b>Create access key</b> (“Application running outside AWS”). Paste the key ID and secret here and save.</li>
+        <li>Click <b>Send test email to me</b>. Check the message arrives and isn't in spam.</li></ol></details>
+      <details class="sub"><summary>SNS topic access policy — receiving</summary>
+        <p class="small">SES adds this automatically when you pick the topic in a receipt rule. If you create the topic by hand, use it as the topic's access policy.</p>
+        ${codeBlock('teampoolhub-inbound-topic-policy.json', P.topic)}</details>
+      <details class="sub"><summary>Setup — receiving mail at ${ses.fields.legal_email.value || `privacy@${dom}`}</summary><ol class="steps small">
+        <li>Receiving is only available in some regions (us-east-1, us-west-2, eu-west-1 and a few others). Use one of those for the steps below.</li>
+        <li><b>Route 53</b> → hosted zone <span class="mono">${dom}</span> → create an <b>MX</b> record on the root: <span class="mono">10 inbound-smtp.${region}.amazonaws.com</span>. ⚠ This routes <b>all</b> mail for ${dom} to SES — don't do this if the domain already receives mail elsewhere.</li>
+        <li><b>SNS</b> → <b>Topics</b> → <b>Create topic</b> (Standard) named <span class="mono">teampoolhub-inbound</span>. Copy its ARN into <b>Inbound SNS topic ARNs</b> above and <b>save first</b>.</li>
+        <li>In the topic → <b>Create subscription</b> → Protocol <b>HTTPS</b> → Endpoint <span class="mono">${ses.inboundUrl}</span>. It confirms itself within a few seconds (status becomes “Confirmed”).</li>
+        <li><b>SES</b> → <b>Email receiving</b> → <b>Create rule set</b> → <b>Set as active</b> → <b>Create rule</b>: recipient <span class="mono">${ses.fields.legal_email.value || `privacy@${dom}`}</span>, enable <b>spam and virus scanning</b>, action <b>Publish to Amazon SNS topic</b> → <span class="mono">teampoolhub-inbound</span>, encoding <b>UTF-8</b>.</li>
+        <li>Send an email to the inbox address from a personal account — it should appear under <a href="#inbox">Inbox</a> and every platform admin gets an alert. Messages over 150 KB (large attachments) are bounced by SES's SNS action.</li></ol></details>
+    `)}
+    ${sec('s3', '🗄', 'Backups — Amazon S3', s3.enabled ? `${s3.fields.bucket.value} · ${s3.fields.schedule_enabled.value ? `daily at ${String(s3.fields.schedule_hour.value).padStart(2, '0')}:00 UTC` : 'daily backups off'} · ${last ? `last backup ${fmtDate(last.started_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'no backups yet'}` : 'Not configured', html`
+      <form class="settings-form" data-settings="s3" novalidate>
+        <div class="grid-2">${field('s3', 'bucket', s3.fields.bucket, { placeholder: `${dom.replace(/\./g, '-')}-backups` })}${field('s3', 'region', s3.fields.region, { placeholder: 'us-east-1' })}</div>
+        <div class="grid-2">${field('s3', 'access_key_id', s3.fields.access_key_id)}${field('s3', 'secret_access_key', s3.fields.secret_access_key)}</div>
+        <div class="grid-2">${field('s3', 'prefix', s3.fields.prefix, { placeholder: 'teampoolhub/', hint: 'Backups go to <prefix>db/YYYY/MM/…' })}${field('s3', 'schedule_hour', s3.fields.schedule_hour, { hint: `0–23 UTC. 7 = ${new Date(Date.UTC(2026, 0, 1, 7)).toLocaleTimeString([], { hour: 'numeric' })} your time.` })}</div>
+        ${field('s3', 'schedule_enabled', s3.fields.schedule_enabled, { hint: 'Takes a snapshot once a day. Platform admins are emailed if a scheduled backup fails.' })}
+        <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-primary" type="submit">Save backup settings</button><button type="button" class="btn" data-test="s3" ${s3.enabled ? '' : 'disabled'}>Test bucket access</button><button type="button" class="btn" data-backup-now ${s3.enabled ? '' : 'disabled'}>⬆ Back up now</button></div>
+      </form>
+      <h4 style="margin:1.1rem 0 .4rem">Recent backups</h4>
+      ${d.backups.length ? html`<ul class="backup-list">${d.backups.map((b) => html`<li class="is-${b.status}">
+          <span class="bl-ico">${b.status === 'ok' ? '✅' : b.status === 'running' ? '⏳' : '⚠️'}</span>
+          <span class="bl-main"><b>${fmtDate(b.started_at, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</b>
+            <small>${b.trigger === 'scheduled' ? 'Daily' : `Manual · ${b.actor || ''}`} · ${b.status === 'ok' ? bytes(b.bytes) : b.status}${b.error ? ` — ${b.error}` : ''}</small>
+            ${b.s3_key ? html`<small class="mono ellipsis">${b.s3_key}</small>` : ''}</span>
+          ${b.status === 'ok' ? html`<a class="btn btn-xs" href="/api/platform/backups/${b.id}/download" download>⬇</a>` : ''}</li>`)}</ul>` : html`<p class="small muted">No S3 backups yet.</p>`}
+      <details class="sub"><summary>IAM policy</summary>
+        <p class="small">Attach to a dedicated IAM user (e.g. <span class="mono">teampoolhub-backup</span>). It can only write and read backups under the prefix — it <b>cannot delete or list</b>, so a leaked key can't wipe your history.</p>
+        ${codeBlock('teampoolhub-s3-backup.json', s3Policy(s3))}</details>
+      <details class="sub"><summary>Setup</summary><ol class="steps small">
+        <li>AWS console → <b>S3</b> → <b>Create bucket</b>, e.g. <span class="mono">${s3.fields.bucket.value || `${dom.replace(/\./g, '-')}-backups`}</span>, in the same region as the server. Keep <b>Block all public access</b> ON, turn <b>Bucket Versioning</b> ON, default encryption <b>SSE-S3</b>.</li>
+        <li>Bucket → <b>Management</b> → <b>Create lifecycle rule</b> (prefix <span class="mono">${s3.fields.prefix.value || 'teampoolhub/'}db/</span>): transition to <b>Glacier Instant Retrieval</b> after 30 days, <b>expire</b> current versions after 365 days, and permanently delete noncurrent versions after 30 days. This handles retention — the app never deletes backups.</li>
+        <li>Optional: enable <b>Object Lock</b> (only at bucket creation) in Governance mode for tamper-proof backups.</li>
+        <li>IAM → <b>Users</b> → <b>Create user</b> <span class="mono">teampoolhub-backup</span> → attach the policy above (Create policy → JSON) → <b>Create access key</b>. Paste the bucket, region and keys here and save.</li>
+        <li>Click <b>Test bucket access</b>, then <b>Back up now</b>, and turn on <b>Daily backup</b>.</li></ol></details>
+      <details class="sub"><summary>How to restore</summary><ol class="steps small">
+        <li>Download a backup above (or from the S3 console) and unzip it: <span class="mono">gunzip teampoolhub-….db.gz</span></li>
+        <li>On the server: <span class="mono">sudo systemctl stop teampoolhub</span></li>
+        <li>Keep the current DB aside, then copy the backup in place: <span class="mono">sudo mv /var/lib/teampoolhub/teampoolhub.db{,.old}; sudo rm -f /var/lib/teampoolhub/teampoolhub.db-wal /var/lib/teampoolhub/teampoolhub.db-shm; sudo install -o teampoolhub -g teampoolhub -m 600 teampoolhub-….db /var/lib/teampoolhub/teampoolhub.db</span></li>
+        <li><span class="mono">sudo systemctl start teampoolhub</span> and check the site. Saved AWS secrets only decrypt with the same server's <span class="mono">${d.keyFile}</span> — on a new server, re-enter them here.</li>
+        <li>Uploaded logos and Venmo QR images live in <span class="mono">/var/lib/teampoolhub/uploads</span> and are not in the database backup.</li></ol></details>
+    `)}`;
+}
+
 async function refresh() {
   st.tab = tabFromHash();
   try {
     const [main, ov] = await Promise.all([
-      st.tab === 'inbox' ? api(`/platform/inbox${st.archived ? '?archived=1' : ''}`) : api(URLS[st.tab]),
+      st.tab === 'inbox' ? api(`/platform/inbox${st.archived ? '?archived=1' : ''}`)
+        : st.tab === 'settings' ? Promise.all([api('/platform/settings'), api('/platform/backups')]).then(([s, b]) => ({ ...s, backups: b.backups }))
+          : api(URLS[st.tab]),
       st.tab === 'overview' ? null : api(URLS.overview),
     ]);
     st.data[st.tab] = main;
@@ -220,7 +348,7 @@ async function refresh() {
   render();
 }
 
-const render = () => frame({ overview, teams, users, contributors, inbox }[st.tab]());
+const render = () => frame({ overview, teams, users, contributors, inbox, settings }[st.tab]());
 
 async function init() {
   st.me = await loadMe();
@@ -240,6 +368,41 @@ async function init() {
   on(app, 'click', '[data-msg]', (_e, b) => messageSheet(Number(b.dataset.msg)));
   on(app, 'click', '[data-compose]', () => composeSheet());
   on(app, 'click', '[data-archived]', () => { st.archived = !st.archived; refresh(); });
+  app.addEventListener('toggle', (e) => { const s = e.target.closest?.('[data-sec]'); if (s === e.target) { if (s.open) st.open.add(s.dataset.sec); else st.open.delete(s.dataset.sec); } }, true);
+  on(app, 'submit', '[data-settings]', async (e, f) => {
+    e.preventDefault();
+    const body = {};
+    for (const el of f.elements) if (el.name) body[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    try { await api(`/platform/settings/${f.dataset.settings}`, { method: 'PUT', body }); toast('Settings saved', 'ok'); await refresh(); } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+  });
+  on(app, 'click', '[data-clear]', async (_e, b) => {
+    const [section, key] = b.dataset.clear.split(':');
+    if (!(await confirmDialog({ title: 'Reset this setting?', message: 'The saved value is removed and the server env value (if any) is used instead.', confirmText: 'Reset' }))) return;
+    try { await api(`/platform/settings/${section}`, { method: 'PUT', body: { clear: [key] } }); toast('Reset', 'ok'); refresh(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on(app, 'click', '[data-test]', async (_e, b) => {
+    b.disabled = true;
+    const label = b.textContent;
+    b.textContent = 'Testing…';
+    try {
+      const r = await api(`/platform/settings/${b.dataset.test}/test`, { method: 'POST' });
+      toast(b.dataset.test === 'ses' ? `Test email sent to ${r.to}` : `Bucket OK — wrote ${r.key}`, 'ok');
+    } catch (err) { toast(err.message, 'err'); }
+    b.disabled = false;
+    b.textContent = label;
+  });
+  on(app, 'click', '[data-backup-now]', async (_e, b) => {
+    b.disabled = true;
+    b.textContent = 'Backing up…';
+    try { const r = await api('/platform/backups', { method: 'POST' }); toast(`Backup uploaded (${bytes(r.backup.bytes)})`, 'ok'); } catch (err) { toast(err.message, 'err'); }
+    refresh();
+  });
+  on(app, 'click', '[data-copy-code]', async (_e, b) => {
+    await navigator.clipboard?.writeText(b.closest('.code-block').querySelector('pre').textContent);
+    toast('Copied', 'ok');
+  });
   on(app, 'click', '[data-export-all]', () => download('teampoolhub-contributors.csv', [['Team', 'Name', 'Email', 'Phone', 'Pools', 'Spent', 'Unpaid', 'Winnings', 'First entry', 'Last entry'],
     ...st.data.contributors.contributors.map((p) => [p.team, p.name, p.email, p.phone, p.pools, (p.spentCents / 100).toFixed(2), (p.owedCents / 100).toFixed(2), (p.wonCents / 100).toFixed(2), p.firstSeen.slice(0, 10), p.lastSeen.slice(0, 10)])]));
   refresh();

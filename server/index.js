@@ -6,6 +6,7 @@ import { startSimTicker } from './lib/sim.js';
 import { requestAllCerts } from './lib/certs.js';
 import { startVerifier } from './lib/verify.js';
 import { startPushSweeper } from './lib/push.js';
+import { startBackupScheduler } from './lib/backup.js';
 
 const db = openDb();
 const app = createApp(db);
@@ -19,6 +20,7 @@ if (config.enablePoller) startPoller(db);
 if (config.enablePoller) startVerifier(db);
 startSimTicker(db);
 startPushSweeper(db);
+startBackupScheduler(db);
 requestAllCerts(db);
 
 // Purge expired sessions/tokens hourly.

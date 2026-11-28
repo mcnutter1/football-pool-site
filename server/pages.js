@@ -168,7 +168,6 @@ export function errorPage(status, message, branding) {
 }
 
 export function landingPage() {
-  const demo = tenantUrl('demo', '/superbowl');
   const cells = Array.from({ length: 100 }, (_, i) => {
     const r = (i * 37 + 11) % 100;
     const cls = r < 22 ? 'a' : r < 40 ? 'u' : 'p';
@@ -185,7 +184,7 @@ export function landingPage() {
     <p class="mk-eyebrow">Football pools for teams, schools &amp; fundraisers</p>
     <h1>The football pool your parents will actually <span>love using.</span></h1>
     <p class="mk-lead">Launch a branded squares board or pick'em in minutes. Tap to pick boxes on any phone, collect Venmo or cash, and let live scores crown winners automatically — every quarter.</p>
-    <div class="mk-cta"><a class="btn btn-primary btn-lg" href="/signup">Create your team site</a><a class="btn btn-ghost btn-lg" href="${esc(demo)}">Watch a live demo</a></div>
+    <div class="mk-cta"><a class="btn btn-primary btn-lg" href="/signup">Create your team site</a><a class="btn btn-ghost btn-lg" href="#how">See how it works</a></div>
     <ul class="mk-proof"><li>No app to install</li><li>Free live scores</li><li>Your logo &amp; colors</li></ul>
   </div>
   <div class="mk-hero-art" aria-hidden="true">

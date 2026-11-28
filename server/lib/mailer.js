@@ -1,11 +1,13 @@
 import { config } from '../config.js';
+import { onSettingsChange } from './settings.js';
 import { nowIso } from './util.js';
 
 let client = null;
+onSettingsChange(() => { client = null; });
 async function sesClient() {
   if (!client) {
     const { SESv2Client } = await import('@aws-sdk/client-sesv2');
-    client = new SESv2Client({ region: config.ses.region });
+    client = new SESv2Client({ region: config.ses.region, ...(config.ses.credentials ? { credentials: config.ses.credentials } : {}) });
   }
   return client;
 }

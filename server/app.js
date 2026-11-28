@@ -14,6 +14,7 @@ import { authPage, errorPage, landingPage, legalPage, tenantPage } from './pages
 import { adminRoutes } from './routes/admin.js';
 import { platformRoutes } from './routes/platform.js';
 import { handleSnsPost } from './lib/inbound.js';
+import { applySettings } from './lib/settings.js';
 import { authRoutes } from './routes/auth.js';
 import { publicRoutes } from './routes/public.js';
 
@@ -39,6 +40,7 @@ function allowedOrigin(origin) {
 }
 
 export function createApp(db) {
+  applySettings(db);
   const app = express();
   app.set('trust proxy', 'loopback');
   app.disable('x-powered-by');

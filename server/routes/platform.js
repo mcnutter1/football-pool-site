@@ -5,6 +5,8 @@ import { requireAuth, requireCsrf } from '../lib/auth.js';
 import { audit } from '../lib/contests.js';
 import { contributorsFor } from '../lib/contributors.js';
 import { sendMail } from '../lib/mailer.js';
+import { publicView, save as saveSettings } from '../lib/settings.js';
+import { downloadBackup, runBackup, testS3 } from '../lib/backup.js';
 import { badRequest, conflict, forbidden, notFound, nowIso, v } from '../lib/util.js';
 import { issueToken } from './auth.js';
 
@@ -172,6 +174,53 @@ export function platformRoutes(db) {
 
   r.get('/sent', (_req, res) => {
     res.json({ messages: db.all('SELECT id, to_email, subject, status, sent_by, created_at, inbound_id FROM email_outbox WHERE sent_by IS NOT NULL ORDER BY id DESC LIMIT 100') });
+  });
+
+  // ---------- Platform settings (AWS) ----------
+  const settingsView = () => ({
+    ses: { ...publicView(db, 'ses'), enabled: config.ses.enabled, inboundUrl: apexUrl('/api/inbound/ses') },
+    s3: { ...publicView(db, 's3'), enabled: Boolean(config.s3?.enabled) },
+    keyFile: 'settings.key',
+  });
+  r.get('/settings', (_req, res) => res.json(settingsView()));
+
+  r.put('/settings/:section', (req, res) => {
+    const changed = saveSettings(db, String(req.params.section), req.body || {}, req.user.email);
+    audit(db, { actor: actor(req), action: 'platform_settings_updated', target: req.params.section, details: { fields: changed }, ip: req.ip });
+    res.json(settingsView());
+  });
+
+  r.post('/settings/ses/test', async (req, res) => {
+    if (!config.ses.enabled) throw conflict('Email sending is off — set a region and From address first.');
+    const out = await sendMail(db, { to: req.user.email, subject: 'TeamPoolHub test email', text: `This is a test email from TeamPoolHub platform settings.\n\nSent via Amazon SES (${config.ses.region}) from ${config.ses.from}.`, sentBy: req.user.email });
+    if (out.error) throw badRequest(`SES rejected the test: ${out.error}`);
+    res.json({ ok: true, to: req.user.email });
+  });
+
+  r.post('/settings/s3/test', async (req, res) => {
+    try { res.json({ ok: true, ...(await testS3()) }); } catch (err) {
+      if (err.status) throw err;
+      throw badRequest(`S3 check failed: ${err.name || ''} ${err.message}`.trim());
+    }
+  });
+
+  // ---------- Backups ----------
+  r.get('/backups', (_req, res) => {
+    res.json({ backups: db.all('SELECT id, trigger, status, started_at, finished_at, s3_key, bytes, sha256, error, actor FROM backups ORDER BY id DESC LIMIT 60') });
+  });
+
+  r.post('/backups', async (req, res) => {
+    const b = await runBackup(db, { trigger: 'manual', actor: req.user.email });
+    audit(db, { actor: actor(req), action: 'backup_created', target: b.s3_key, ip: req.ip });
+    res.status(201).json({ backup: b });
+  });
+
+  r.get('/backups/:id/download', async (req, res) => {
+    const out = await downloadBackup(db, Number(req.params.id));
+    if (!out) throw notFound('Backup not found');
+    audit(db, { actor: actor(req), action: 'backup_downloaded', target: out.backup.s3_key, ip: req.ip });
+    res.set({ 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="${out.backup.s3_key.split('/').pop()}"`, 'Cache-Control': 'no-store' });
+    out.stream.pipe(res);
   });
 
   return r;

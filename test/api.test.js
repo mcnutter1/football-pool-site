@@ -711,3 +711,36 @@ test('SES inbound mail via signed SNS lands in the inbox, alerts platform admins
   assert.equal((await boss.get('/api/platform/inbox?archived=1')).body.messages.length, 1);
   assert.equal((await agent.get('/api/platform/inbox')).status, 403);
 });
+
+test('platform settings: secrets are encrypted at rest and masked, values apply live, admins only', async () => {
+  const { config } = await import('../server/config.js');
+  const boss = request.agent(app);
+  const bc = (await boss.post('/api/auth/login').send({ email: 'boss@example.com', password: 'correct-horse-1' })).body.csrf;
+  assert.equal((await agent.get('/api/platform/settings')).status, 403);
+  assert.equal((await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ region: 'not a region' })).status, 400);
+  let r = await boss.put('/api/platform/settings/s3').set('x-csrf-token', bc).send({ region: 'us-east-1', bucket: 'tph-backups-test', prefix: 'tph/', access_key_id: 'AKIAABCDEFGHIJKLMNOP', secret_access_key: 'super-secret-value-1234', schedule_enabled: true, schedule_hour: '7' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const raw = db.get("SELECT value FROM platform_settings WHERE key = 's3.secret_access_key'").value;
+  assert.match(raw, /^enc:v1:/);
+  assert.ok(!raw.includes('super-secret'));
+  assert.ok(!JSON.stringify(r.body).includes('super-secret'));
+  assert.equal(r.body.s3.fields.secret_access_key.hint, '••••1234');
+  assert.equal(r.body.s3.fields.access_key_id.value, 'AKIA…MNOP');
+  assert.equal(config.s3.bucket, 'tph-backups-test');
+  assert.equal(config.s3.credentials.secretAccessKey, 'super-secret-value-1234');
+  assert.equal(config.s3.schedule_enabled, true);
+  // Blank / masked values keep the saved secret.
+  r = await boss.put('/api/platform/settings/s3').set('x-csrf-token', bc).send({ access_key_id: 'AKIA…MNOP', secret_access_key: '', schedule_hour: '9' });
+  assert.equal(r.status, 200);
+  assert.equal(config.s3.credentials.secretAccessKey, 'super-secret-value-1234');
+  assert.equal(config.s3.schedule_hour, 9);
+  // Reset falls back to env (unset here).
+  await boss.put('/api/platform/settings/s3').set('x-csrf-token', bc).send({ clear: ['bucket'] });
+  assert.equal(config.s3.enabled, false);
+  assert.equal((await boss.post('/api/platform/backups').set('x-csrf-token', bc)).status, 409);
+  assert.equal((await boss.get('/api/platform/backups')).body.backups.length, 0);
+  // SES settings feed the mailer/inbox config.
+  await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ legal_email: 'privacy@localhost', inbound_topic_arns: 'arn:aws:sns:us-east-1:123456789012:teampoolhub-inbound' });
+  assert.deepEqual(config.inboundTopicArns, ['arn:aws:sns:us-east-1:123456789012:teampoolhub-inbound']);
+  assert.equal((await boss.put('/api/platform/settings/ses').set('x-csrf-token', bc).send({ inbound_topic_arns: 'nope' })).status, 400);
+});
