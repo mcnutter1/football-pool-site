@@ -1052,7 +1052,7 @@ p { margin: 0 0 .8em; }
 @media (min-width: 900px) { .brand-save { width: auto; } }
 
 /* General mobile admin polish */
-@media (max-width: 959px) { .admin-page .consent-bar { bottom: calc(66px + var(--safe-b, 0px)); } .admin-side .site-switch, .admin-side .side-foot { display: none; } }
+@media (max-width: 959px) { .admin-page .consent-bar { bottom: calc(58px + var(--safe-b, 0px)); padding-bottom: .65rem; } .admin-side .site-switch, .admin-side .side-foot { display: none; } }
 @media (max-width: 759px) {
   .wizard-steps span { min-width: 0; font-size: .64rem; letter-spacing: .02em; }
   .admin-main { padding: .85rem .75rem calc(5.5rem + var(--safe-b)); }
@@ -1075,8 +1075,8 @@ p { margin: 0 0 .8em; }
 }
 
 /* Cookie / privacy notice */
-.consent-bar { position: fixed; left: .75rem; right: .75rem; bottom: calc(.75rem + var(--safe-b, 0px)); z-index: 90; max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: .75rem; padding: .7rem .9rem; border-radius: 14px; background: rgba(17, 24, 39, .94); color: #f9fafb; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); font-size: .82rem; line-height: 1.4; }
-.consent-bar p { margin: 0; flex: 1; }
+.consent-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; display: flex; align-items: center; justify-content: center; gap: .75rem 1rem; padding: .65rem max(1rem, env(safe-area-inset-right)) calc(.65rem + var(--safe-b, 0px)) max(1rem, env(safe-area-inset-left)); background: #111827; color: #f9fafb; border-top: 1px solid rgba(255, 255, 255, .12); font-size: .82rem; line-height: 1.4; }
+.consent-bar p { margin: 0; flex: 0 1 820px; }
 .consent-bar a { color: #93c5fd; }
 .consent-bar .btn { flex: none; }
 /* Legal pages */
