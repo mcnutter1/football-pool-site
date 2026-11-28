@@ -114,11 +114,25 @@ function describeTarget(db, contest, target) {
     const entries = contest.type === 'pickem' ? db.all('SELECT entry_name, amount_cents FROM pickem_entries WHERE order_id = ?', oid) : [];
     const cents = (contest.type === 'squares' ? sq : entries).reduce((a, x) => a + x.amount_cents, 0);
     return {
-      name: o.full_name, reference: o.reference, method: o.payment_method, phone: o.phone,
+      orderId: o.id, name: o.full_name, reference: o.reference, method: o.payment_method, phone: o.phone,
       squares: sq.map((x) => x.square_idx + 1).sort((a, b) => a - b), entries: entries.map((e) => e.entry_name), amountCents: cents,
     };
   }).filter(Boolean);
   return parts.length ? parts : null;
+}
+
+/** Field-by-field differences between two settings objects, as [{ field, from, to }]. */
+function diffFields(before, after, prefix = '') {
+  const out = [];
+  for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) {
+    if (k === 'digits' || k === 'revision') continue;
+    const a = before?.[k] === '' ? null : before?.[k];
+    const b = after?.[k] === '' ? null : after?.[k];
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) out.push(...diffFields(a, b, key));
+    else if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) out.push({ field: key, from: a ?? null, to: b ?? null });
+  }
+  return out;
 }
 
 function setPayment(db, table, ids, status) {
@@ -388,7 +402,8 @@ export function adminRoutes(db) {
     }
     const rev = db.tx(() => {
       db.run('UPDATE contests SET title = ?, slug = ?, settings = ?, updated_at = ? WHERE id = ?', title, slug, JSON.stringify(settings), nowIso(), c.id);
-      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'settings_updated', details: { fields: Object.keys(b.settings || {}) }, ip: req.ip });
+      const changes = diffFields({ title: c.title, slug: c.slug, ...c.settings }, { title, slug, ...settings });
+      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'settings_updated', details: { changes }, ip: req.ip });
       return bumpRevision(db, c.id);
     });
     notifyContest(c.id, rev);
@@ -482,7 +497,10 @@ export function adminRoutes(db) {
       db.run('UPDATE orders SET full_name=?, phone=?, email=?, player_name=?, player_id=?, player_number=?, payment_method=?, notes=?, display_name=? WHERE id=?',
         fullName, phone, email, player.player_name, player.player_id, player.player_number, method, notes, privacyName(fullName), o.id);
       audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'order_edited', target: `order:${o.id}`,
-        details: { before: { full_name: o.full_name, phone: o.phone, player: o.player_name, method: o.payment_method } }, ip: req.ip });
+        details: {
+          before: { name: o.full_name, phone: o.phone, email: o.email, player: o.player_name, method: o.payment_method, notes: o.notes },
+          after: { name: fullName, phone, email, player: player.player_name, method, notes },
+        }, ip: req.ip });
       return bumpRevision(db, c.id);
     });
     notifyContest(c.id, rev);
@@ -496,7 +514,7 @@ export function adminRoutes(db) {
     const rows = db.all(`SELECT o.id, o.contest_id, o.reference, o.full_name, o.phone, o.payment_method, o.created_at, c.title, c.slug, c.type,
         COALESCE(r.n, 0) + COALESCE(p.n, 0) AS items, COALESCE(r.cents, 0) + COALESCE(p.cents, 0) AS due_cents, r.squares
       FROM orders o JOIN contests c ON c.id = o.contest_id
-      LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents, GROUP_CONCAT(square_idx + 1, ', ') squares FROM reservations WHERE payment_status = 'unpaid' AND released_at IS NULL GROUP BY order_id) r ON r.order_id = o.id
+      LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents, GROUP_CONCAT(square_idx + 1, ', ') squares FROM (SELECT * FROM reservations WHERE payment_status = 'unpaid' AND released_at IS NULL ORDER BY square_idx) GROUP BY order_id) r ON r.order_id = o.id
       LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents FROM pickem_entries WHERE payment_status = 'unpaid' AND released_at IS NULL GROUP BY order_id) p ON p.order_id = o.id
       WHERE c.tenant_id = ? AND c.status != 'archived' AND c.is_demo = 0 AND (r.n > 0 OR p.n > 0)
       ORDER BY o.created_at ASC LIMIT 200`, req.tenant.id);
@@ -512,8 +530,9 @@ export function adminRoutes(db) {
     const valid = ids.filter((id) => db.get(`SELECT 1 FROM ${table} WHERE id = ? AND contest_id = ? AND released_at IS NULL`, id, c.id));
     if (!valid.length) throw notFound('No active entries to update');
     const { n, rev } = db.tx(() => {
+      const subject = describeTarget(db, c, `${table}:${valid.join(',')}`);
       const changed = setPayment(db, table, valid, status);
-      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: `marked_${status}`, target: `${table}:${valid.join(',')}`, ip: req.ip });
+      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: `marked_${status}`, target: `${table}:${valid.join(',')}`, details: { subject, changed }, ip: req.ip });
       return { n: changed, rev: bumpRevision(db, c.id) };
     });
     notifyContest(c.id, rev);
@@ -532,9 +551,10 @@ export function adminRoutes(db) {
     if (rows.some((x) => x.payment_status === 'paid') && req.body?.confirmPaid !== true) throw conflict('Some of these are PAID. Confirm you will handle the refund separately.', { needsPaidConfirm: true });
     const reason = v.str(req.body?.reason, 'Reason', { max: 200 });
     const rev = db.tx(() => {
+      const subject = describeTarget(db, c, `${table}:${rows.map((x) => x.id).join(',')}`);
       for (const x of rows) db.run(`UPDATE ${table} SET released_at = ?, release_reason = ? WHERE id = ? AND released_at IS NULL`, nowIso(), reason || null, x.id);
       audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'released', target: `${table}:${rows.map((x) => x.id).join(',')}`,
-        details: { reason, items: rows.map((x) => ({ id: x.id, square: x.square_idx, paid: x.payment_status === 'paid' })) }, ip: req.ip });
+        details: { reason, subject, items: rows.map((x) => ({ id: x.id, square: x.square_idx, paid: x.payment_status === 'paid' })) }, ip: req.ip });
       return bumpRevision(db, c.id);
     });
     notifyContest(c.id, rev);
@@ -570,7 +590,8 @@ export function adminRoutes(db) {
         throw err;
       }
       order = db.get('SELECT * FROM orders WHERE id = ?', o.id);
-      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'manual_reservation', target: `order:${o.id}`, details: { squares, paid }, ip: req.ip });
+      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'manual_reservation', target: `order:${o.id}`,
+        details: { squares, paid, method, name: fullName, reference: order.reference, amountCents: price * squares.length, player: player.player_name || null }, ip: req.ip });
       return bumpRevision(db, c.id);
     });
     notifyContest(c.id, rev);
@@ -640,7 +661,8 @@ export function adminRoutes(db) {
     };
     if (b.override === true && g.provider === 'espn') db.run("UPDATE games SET provider = 'manual' WHERE id = ?", g.id);
     updateGame(db, g.id, fields);
-    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'score_entered', target: `game:${g.id}`, details: { homeLines, awayLines, state }, ip: req.ip });
+    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'score_entered', target: `game:${g.id}`,
+      details: { game: g.name || `${g.away.name} @ ${g.home.name}`, home: g.home.name, away: g.away.name, homeLines, awayLines, state, before: { homeLines: g.homeLines, awayLines: g.awayLines, state: g.state } }, ip: req.ip });
     afterGameChange(db, c.id);
     res.json({ game: contestGames(db, c.id).find((x) => x.id === g.id) });
   });
@@ -657,7 +679,9 @@ export function adminRoutes(db) {
     const paid = Boolean(req.body?.paid);
     const n = db.run('UPDATE results SET paid_out_at = ? WHERE contest_id = ? AND period_key = ?', paid ? nowIso() : null, c.id, String(req.params.key)).changes;
     if (!n) throw notFound('Result not found');
-    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: paid ? 'payout_marked_paid' : 'payout_marked_unpaid', target: req.params.key, ip: req.ip });
+    const result = db.get('SELECT label, winner_name, amount_cents FROM results WHERE contest_id = ? AND period_key = ?', c.id, String(req.params.key));
+    audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: paid ? 'payout_marked_paid' : 'payout_marked_unpaid', target: req.params.key,
+      details: { period: result.label, winner: result.winner_name, amountCents: result.amount_cents }, ip: req.ip });
     res.json({ ok: true });
   });
 
@@ -740,8 +764,14 @@ export function adminRoutes(db) {
 
   r.get('/t/:t/c/:id/audit', member, (req, res) => {
     const c = loadContest(req);
-    const log = db.all('SELECT actor, action, target, details, created_at FROM audit_log WHERE contest_id = ? ORDER BY id DESC LIMIT 300', c.id);
-    res.json({ log: log.map((a) => ({ ...a, subject: describeTarget(db, c, a.target) })) });
+    const log = db.all('SELECT id, actor, action, target, details, ip, created_at FROM audit_log WHERE contest_id = ? ORDER BY id DESC LIMIT 500', c.id);
+    const snapshot = (d) => { try { return JSON.parse(d)?.subject || null; } catch { return null; } };
+    res.json({
+      log: log.map((a) => {
+        const orderId = /^order:(\d+)$/.exec(a.target || '')?.[1];
+        return { ...a, subject: snapshot(a.details) || describeTarget(db, c, a.target), orderId: orderId ? Number(orderId) : null };
+      }),
+    });
   });
 
   // Owners only: everyone who has entered any of this team's pools, for future outreach.

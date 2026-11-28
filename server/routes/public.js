@@ -293,7 +293,8 @@ export function publicRoutes(db) {
         if (isUniqueViolation(err)) throw conflict('One of those squares was just reserved by someone else. Please pick another.', { taken: [] });
         throw err;
       }
-      audit(db, { tenantId: tenant.id, contestId: contest.id, actor: 'public', action: 'reservation_created', target: `order:${ord.id}`, details: { squares, method: p.paymentMethod }, ip: req.ip });
+      audit(db, { tenantId: tenant.id, contestId: contest.id, actor: 'public', action: 'reservation_created', target: `order:${ord.id}`,
+        details: { squares, method: p.paymentMethod, name: p.fullName, reference: db.get('SELECT reference FROM orders WHERE id = ?', ord.id).reference, amountCents: price * squares.length, player: p.player_name || null }, ip: req.ip });
       const revision = bumpRevision(db, contest.id);
       return { order: db.get('SELECT * FROM orders WHERE id = ?', ord.id), revision };
     }));
@@ -343,7 +344,8 @@ export function publicRoutes(db) {
       for (const g of games) {
         db.run('INSERT INTO pickem_picks(entry_id, game_id, pick, confidence) VALUES (?,?,?,?)', e.id, g.id, picks[g.id], s.scoring === 'confidence' ? Number(conf[g.id]) : null);
       }
-      audit(db, { tenantId: tenant.id, contestId: contest.id, actor: 'public', action: 'entry_created', target: `order:${ord.id}`, ip: req.ip });
+      audit(db, { tenantId: tenant.id, contestId: contest.id, actor: 'public', action: 'entry_created', target: `order:${ord.id}`,
+        details: { entryName, tiebreaker, method: p.paymentMethod, name: p.fullName, reference: db.get('SELECT reference FROM orders WHERE id = ?', ord.id).reference, amountCents: fresh.settings.price_cents, player: p.player_name || null }, ip: req.ip });
       const revision = bumpRevision(db, contest.id);
       return { order: db.get('SELECT * FROM orders WHERE id = ?', ord.id), revision };
     }));

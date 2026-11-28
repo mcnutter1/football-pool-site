@@ -83,10 +83,18 @@ export async function contestPage(id) {
     setViewKeepScroll(html`${head()}<div id="tab-body">${body()}</div>`);
     if (st.tab === 'settings') updatePayoutPreview();
     if (st.tab === 'settings' && !st.members) api(`/admin/t/${T}/members`).then((r) => { st.members = r; if (st.tab === 'settings') rerenderNotify(); }).catch(() => {});
+    if (st.tab === 'activity' && !st.members) api(`/admin/t/${T}/members`).then((r) => { st.members = r; }).catch(() => {});
     if (st.tab === 'audit' && !st.scoring) loadScoring();
     if (st.tab === 'activity' && !st.audit) api(`${API}/audit`).then((r) => { st.audit = r.log; if (st.tab === 'activity') render(); });
   }
-  function setViewKeepScroll(h) { const y = window.scrollY; root.innerHTML = String(h); window.scrollTo(0, y); }
+  function setViewKeepScroll(h) {
+    const y = window.scrollY;
+    root.innerHTML = String(h);
+    window.scrollTo(0, y);
+    const strip = root.querySelector('.tabs');
+    const sel = strip?.querySelector('[aria-selected=true]');
+    if (sel && (sel.offsetLeft < strip.scrollLeft || sel.offsetLeft + sel.offsetWidth > strip.scrollLeft + strip.clientWidth)) strip.scrollLeft = sel.offsetLeft - (strip.clientWidth - sel.offsetWidth) / 2;
+  }
 
   // ---------------- Board ----------------
   function checklist() {
@@ -183,7 +191,7 @@ export async function contestPage(id) {
     return st.orders.orders.filter((o) => {
       const paid = o.items.filter((i) => i.payment_status === 'paid').length;
       const status = paid === o.items.length ? 'paid' : paid ? 'partial' : 'unpaid';
-      if (f.status && f.status !== status) return false;
+      if (f.status && f.status !== status && !(f.status === 'unpaid' && status === 'partial')) return false;
       if (f.method && o.payment_method !== f.method) return false;
       if (q && ![o.full_name, o.phone, o.email, o.player_name, o.player_number, o.reference, ...o.items.map((i) => (i.square_idx != null ? `#${i.square_idx + 1}` : i.entry_name))].join(' ').toLowerCase().includes(q)) return false;
       return true;
@@ -201,37 +209,47 @@ export async function contestPage(id) {
       }
       return [...m.entries()].sort((a, b) => b[1].collected + b[1].outstanding - (a[1].collected + a[1].outstanding));
     };
-    const tbl = (title, rows) => html`<div class="card"><h3 class="card-title">${title}</h3><table class="table"><thead><tr><th></th><th>#</th><th>Collected</th><th>Outstanding</th></tr></thead><tbody>
-      ${rows.map(([k, r]) => html`<tr><td><b>${k}</b></td><td>${r.count}</td><td style="color:var(--ok)">${money(r.collected)}</td><td style="color:var(--warn)">${money(r.outstanding)}</td></tr>`)}</tbody></table></div>`;
+    const tbl = (title, rows) => html`<div class="card"><h3 class="card-title">${title}</h3><div style="overflow-x:auto"><table class="table"><thead><tr><th></th><th>#</th><th>Collected</th><th>Outstanding</th></tr></thead><tbody>
+      ${rows.map(([k, r]) => html`<tr><td><b>${k}</b></td><td>${r.count}</td><td style="color:var(--ok)">${money(r.collected)}</td><td style="color:var(--warn)">${money(r.outstanding)}</td></tr>`)}</tbody></table></div></div>`;
     return html`<div class="grid-2" style="margin-top:1rem;align-items:start;gap:1rem">${tbl('By player', by((o) => playerLabel(o)))}${tbl('By payment method', by((o) => methodName(o.payment_method)))}</div>`;
   }
 
   function entriesTab() {
     const list = filteredOrders();
     const f = st.filter;
-    return html`<div class="filters">
-        <input class="input" type="search" placeholder="Search name, phone, player, ref, #square" value="${f.q}" data-filter="q">
-        <select class="input" data-filter="status"><option value="">All statuses</option>${['unpaid', 'partial', 'paid'].map((s) => html`<option value="${s}" ${f.status === s ? 'selected' : ''}>${s}</option>`)}</select>
-        <select class="input" data-filter="method"><option value="">All methods</option>${c().settings.payment.methods.map((m) => html`<option value="${m}" ${f.method === m ? 'selected' : ''}>${methodName(m)}</option>`)}</select>
-        <a class="btn btn-sm" href="/api${API}/export.csv" download>⬇ CSV</a>
-        <a class="btn btn-sm btn-ghost" href="/api${API}/export.csv?history=1" download>⬇ Full history</a>
+    const all = st.orders.orders;
+    const statusOf = (o) => { const p = o.items.filter((i) => i.payment_status === 'paid').length; return p === o.items.length ? 'paid' : p ? 'partial' : 'unpaid'; };
+    const counts = all.reduce((a, o) => { a[statusOf(o)]++; return a; }, { unpaid: 0, partial: 0, paid: 0 });
+    const seg = [['', 'All', all.length], ['unpaid', 'Unpaid', counts.unpaid + counts.partial], ['paid', 'Paid', counts.paid]];
+    return html`<div class="entries-tools">
+        <input class="input" type="search" placeholder="Search name, phone, player, ref or #square" value="${f.q}" data-filter="q" aria-label="Search entries">
+        <div class="seg" role="group" aria-label="Payment status">${seg.map(([v, l, n]) => html`<button type="button" data-seg="${v}" aria-pressed="${(f.status === 'partial' ? 'unpaid' : f.status) === v}">${l} <span>${n}</span></button>`)}</div>
+        <div class="entries-tools-row">
+          ${c().settings.payment.methods.length > 1 ? html`<select class="input" data-filter="method" aria-label="Payment method"><option value="">All methods</option>${c().settings.payment.methods.map((m) => html`<option value="${m}" ${f.method === m ? 'selected' : ''}>${methodName(m)}</option>`)}</select>` : ''}
+          <a class="btn btn-sm" href="/api${API}/export.csv" download title="Download active entries">⬇ CSV</a>
+          <a class="btn btn-sm btn-ghost" href="/api${API}/export.csv?history=1" download title="Includes released entries">⬇ History</a>
+        </div>
       </div>
-      ${list.length ? html`<div class="table-wrap"><table class="table cards"><thead><tr><th>Who</th><th>${isSq() ? 'Squares' : 'Entry'}</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
-        ${list.map((o) => {
-          const paid = o.items.filter((i) => i.payment_status === 'paid').length;
-          const allPaid = paid === o.items.length;
-          return html`<tr>
-            <td data-label="Who"><b>${o.full_name}</b> ${o.source !== 'public' ? html`<span class="chip">${o.source}</span>` : ''}<div class="small">${o.phone}${o.email ? html` · ${o.email}` : ''}</div>
-              <div class="small muted">${o.player_name ? html`Player: <b>${playerLabel(o)}</b> · ` : ''}<span class="mono">${o.reference}</span> · ${fmtDate(o.created_at)}</div>${o.notes ? html`<div class="small" style="color:var(--ink-2)">📝 ${o.notes}</div>` : ''}</td>
-            <td data-label="${isSq() ? 'Squares' : 'Entry'}">${isSq() ? html`<div class="sqs row" style="gap:.25rem">${o.items.map((i) => html`<button class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" style="cursor:pointer" data-item-pay="${i.id}" data-to="${i.payment_status === 'paid' ? 'unpaid' : 'paid'}" title="Toggle paid">#${i.square_idx + 1}</button>`)}</div>`
-              : o.items.map((i) => html`<div>${i.entry_name}${i.tiebreaker != null ? html` <span class="muted small">TB ${i.tiebreaker}</span>` : ''}</div>`)}</td>
-            <td data-label="Amount"><b>${money(o.items.reduce((a, i) => a + i.amount_cents, 0))}</b><div class="small muted">${methodName(o.payment_method)}</div></td>
-            <td data-label="Status"><span class="pay-badge ${allPaid ? 'paid' : 'unpaid'}">${allPaid ? 'Paid' : paid ? `${paid}/${o.items.length} paid` : 'Unpaid'}</span></td>
-            <td class="actions-cell">${allPaid ? html`<button class="btn btn-xs" data-order-pay="${o.id}" data-to="unpaid">Mark unpaid</button>` : html`<button class="btn btn-xs btn-success" data-order-pay="${o.id}" data-to="paid">✓ Mark paid</button>`}
-              <button class="btn btn-xs" data-edit="${o.id}">Edit</button><button class="btn btn-xs btn-danger" data-release="${o.id}">Release</button></td>
-          </tr>`;
-        })}</tbody></table></div>` : html`<div class="empty card"><p>${st.orders.orders.length ? 'No entries match your filters.' : 'No entries yet.'}</p></div>`}
-      ${st.orders.orders.length ? summaries() : ''}`;
+      ${list.length ? html`<div class="entry-list">${list.map((o) => {
+          const status = statusOf(o);
+          const paidN = o.items.filter((i) => i.payment_status === 'paid').length;
+          const total = o.items.reduce((a, i) => a + i.amount_cents, 0);
+          return html`<article class="entry-card is-${status}" data-order-card="${o.id}">
+            <button type="button" class="ec-head" data-open-order="${o.id}" aria-label="Open ${o.full_name}'s entry">
+              <span class="ec-who"><b>${o.full_name}</b>${o.source !== 'public' ? html` <span class="chip">${o.source === 'admin' ? 'Added by admin' : o.source}</span>` : ''}
+                <small>${o.player_name ? html`🧢 ${playerLabel(o)} · ` : ''}${methodName(o.payment_method)} · <span class="mono">${o.reference}</span></small></span>
+              <span class="ec-amt"><b>${money(total)}</b><span class="pay-badge ${status === 'paid' ? 'paid' : 'unpaid'}">${status === 'paid' ? 'Paid' : status === 'partial' ? `${paidN}/${o.items.length} paid` : 'Unpaid'}</span></span>
+            </button>
+            <div class="ec-items">${isSq()
+              ? o.items.map((i) => html`<button type="button" class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" data-item-pay="${i.id}" data-to="${i.payment_status === 'paid' ? 'unpaid' : 'paid'}" title="Tap to mark ${i.payment_status === 'paid' ? 'unpaid' : 'paid'}">#${i.square_idx + 1}</button>`)
+              : o.items.map((i) => html`<span class="chip">${i.entry_name}${i.tiebreaker != null ? ` · TB ${i.tiebreaker}` : ''}</span>`)}</div>
+            <div class="ec-meta">${o.phone ? html`<a href="tel:${o.phone.replace(/[^\d+]/g, '')}">📞 ${o.phone}</a>` : ''}${o.email ? html`<a href="mailto:${o.email}">✉️ ${o.email}</a>` : ''}<span>🕑 ${fmtDate(o.created_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></div>
+            ${o.notes ? html`<p class="ec-notes">📝 ${o.notes}</p>` : ''}
+            <div class="ec-actions">${status === 'paid' ? html`<button class="btn btn-sm" data-order-pay="${o.id}" data-to="unpaid">Mark unpaid</button>` : html`<button class="btn btn-sm btn-success" data-order-pay="${o.id}" data-to="paid">✓ Mark ${o.items.length > 1 ? 'all ' : ''}paid</button>`}
+              <button class="btn btn-sm" data-edit="${o.id}">Edit</button><button class="btn btn-sm btn-ghost ec-release" data-release="${o.id}">Release</button></div>
+          </article>`;
+        })}</div>` : html`<div class="empty card"><p>${all.length ? 'No entries match your filters.' : 'No entries yet.'}</p></div>`}
+      ${all.length ? summaries() : ''}`;
   }
 
   // ---------------- Game ----------------
@@ -402,15 +420,17 @@ export async function contestPage(id) {
     const results = new Map(st.data.results.map((r) => [r.period_key, r]));
     if (isSq()) {
       return html`<div class="card"><h3 class="card-title">Winners</h3>
-        <div class="table-wrap"><table class="table cards"><thead><tr><th>Period</th><th>Score</th><th>Winner</th><th>Prize</th><th>Paid out</th></tr></thead><tbody>
+        <div class="winner-list">
         ${b.periods.map((p) => {
           const r = results.get(p.key);
-          return html`<tr><td data-label="Period"><b>${p.label}</b></td>
-            <td data-label="Score">${p.complete && p.top != null ? html`${axisLabels(b.contest, b.games?.[p.gameIndex || 0] || b.game).topAbbr}: ${p.top} · ${axisLabels(b.contest, b.games?.[p.gameIndex || 0] || b.game).leftAbbr}: ${p.left}${p.square != null ? html` → <b>#${p.square + 1}</b>` : ''}` : html`<span class="muted">${p.complete && p.pending ? 'Draw numbers first' : 'Not yet'}</span>`}</td>
-            <td data-label="Winner">${p.winner ? html`🏆 <b>${p.winner.name}</b> ${p.winner.paid ? '' : html`<span class="pay-badge unpaid">square unpaid</span>`}` : p.rolled ? 'Unsold — rolled over' : p.house ? 'Unsold — to team' : '—'}</td>
-            <td data-label="Prize"><b>${money(p.amount)}</b></td>
-            <td data-label="Paid out">${r && p.winner ? html`<label class="check"><input type="checkbox" data-paidout="${p.key}" ${r.paid_out_at ? 'checked' : ''}> ${r.paid_out_at ? fmtDate(r.paid_out_at, { dateStyle: 'short' }) : 'Prize paid out'}</label>` : ''}</td></tr>`;
-        })}</tbody></table></div>
+          const L = axisLabels(b.contest, b.games?.[p.gameIndex || 0] || b.game);
+          return html`<div class="winner-row ${p.winner ? 'has-winner' : ''} ${r?.paid_out_at ? 'is-paid-out' : ''}">
+            <div class="wr-head"><b>${p.label}</b><b class="wr-amt">${money(p.amount)}</b></div>
+            <div class="wr-score">${p.complete && p.top != null ? html`${L.topAbbr} ${p.top} · ${L.leftAbbr} ${p.left}${p.square != null ? html` → square <b>#${p.square + 1}</b>` : ''}` : html`<span class="muted">${p.complete && p.pending ? 'Draw numbers first' : 'Not decided yet'}</span>`}</div>
+            <div class="wr-winner">${p.winner ? html`🏆 <b>${p.winner.name}</b> ${p.winner.paid ? '' : html`<span class="pay-badge unpaid">square unpaid</span>`}` : p.rolled ? html`<span class="muted">Unsold — rolled over</span>` : p.house ? html`<span class="muted">Unsold — to team</span>` : ''}</div>
+            ${r && p.winner ? html`<label class="wr-paid check"><input type="checkbox" data-paidout="${p.key}" ${r.paid_out_at ? 'checked' : ''}> ${r.paid_out_at ? html`Prize paid out <span class="muted">· ${fmtDate(r.paid_out_at, { dateStyle: 'short' })}</span>` : 'Mark prize paid out'}</label>` : ''}
+          </div>`;
+        })}</div>
         <p class="small muted" style="margin-top:.75rem">Winners are determined automatically as each quarter ends. Look up winner contact details in Entries.</p></div>`;
     }
     return html`<div class="card"><h3 class="card-title">Payouts</h3>
@@ -490,39 +510,154 @@ export async function contestPage(id) {
       </div></div>`;
   }
 
-  function activityTab() {
-    if (!st.audit) return html`<div class="page-loading" style="min-height:120px"><div class="spinner"></div></div>`;
-    return html`<div class="card"><h3 class="card-title">Activity log</h3><ul class="audit-list">${st.audit.map((a) => html`<li><time>${fmtDate(a.created_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
-      <span><b>${a.action.replace(/_/g, ' ')}</b> <span class="muted">by ${a.actor === 'public' ? 'entrant' : a.actor}</span>
-        ${a.subject ? a.subject.map((s) => html`<div class="audit-subject"><b>${s.name}</b>${s.squares.length ? html` · squares <b>#${s.squares.join(', #')}</b>` : ''}${s.entries.length ? html` · ${s.entries.join(', ')}` : ''} · ${money(s.amountCents)} · ${methodName(s.method)} · <span class="mono">${s.reference}</span></div>`)
-          : a.target ? html` <span class="mono small">${a.target}</span>` : ''}
-        ${auditDetails(a)}</span></li>`)}</ul></div>`;
+  const ACTIONS = {
+    reservation_created: ['🟨', 'Squares reserved', 'entries'], entry_created: ['📝', 'Entry submitted', 'entries'], manual_reservation: ['➕', 'Added by an admin', 'entries'],
+    marked_paid: ['✅', 'Marked paid', 'payments'], marked_unpaid: ['↩️', 'Marked unpaid', 'payments'], released: ['🗑', 'Released', 'entries'], order_edited: ['✏️', 'Entry edited', 'entries'],
+    settings_updated: ['⚙️', 'Settings changed', 'setup'], status_changed: ['🚦', 'Status changed', 'setup'], contest_created: ['✨', 'Pool created', 'setup'], qr_uploaded: ['🖼', 'Venmo QR uploaded', 'setup'],
+    digits_published: ['🎲', 'Numbers drawn', 'game'], games_set: ['🏈', 'Games linked', 'game'], game_autolinked: ['🏈', 'Game linked automatically', 'game'], score_entered: ['🔢', 'Score entered', 'game'],
+    deadline_reached: ['⏰', 'Entry deadline reached', 'setup'], contest_finalized: ['🏁', 'Pool finalized', 'game'],
+    payout_marked_paid: ['💸', 'Prize paid out', 'payments'], payout_marked_unpaid: ['↩️', 'Prize payout undone', 'payments'],
+    result_verified: ['✓', 'Result verified', 'game'], result_mismatch: ['⚠️', 'Score sources disagree', 'game'], result_approved_manually: ['✓', 'Result approved', 'game'], verify_requested: ['🔍', 'Scores re-checked', 'game'],
+    export_csv: ['⬇', 'Entries exported', 'setup'], demo_created: ['🧪', 'Demo copy created', 'setup'], demo_fill: ['🧪', 'Demo filled', 'game'], demo_clear: ['🧪', 'Demo cleared', 'game'],
+  };
+  const actionInfo = (a) => ACTIONS[a] || (a.startsWith('sim_') ? ['🧪', `Simulator: ${a.slice(4).replace(/_/g, ' ')}`, 'game'] : ['•', a.replace(/_/g, ' '), 'setup']);
+  const actorName = (a) => (a === 'public' ? 'Entrant (public page)' : a === 'system' ? 'TeamPoolHub (automatic)' : a === 'verifier' ? 'Score verifier' : a);
+  const parseDetails = (a) => { try { return a.details ? JSON.parse(a.details) : null; } catch { return null; } };
+  const realChanges = (d) => d.changes?.filter((x) => (x.from ?? '') !== (x.to ?? ''));
+
+  function auditSummary(a) {
+    const d = parseDetails(a) || {};
+    const s = a.subject?.[0];
+    const who = s ? `${s.name}${a.subject.length > 1 ? ` +${a.subject.length - 1}` : ''}` : d.name || '';
+    const sq = s?.squares?.length ? `#${s.squares.join(', #')}` : Array.isArray(d.squares) ? `#${d.squares.map((i) => i + 1).join(', #')}` : '';
+    const amt = s?.amountCents ?? d.amountCents;
+    switch (a.action) {
+      case 'reservation_created': case 'manual_reservation': case 'marked_paid': case 'marked_unpaid': case 'released':
+        return [who, sq, amt != null ? money(amt) : ''].filter(Boolean).join(' · ');
+      case 'entry_created': return [who, d.entryName || s?.entries?.join(', '), amt != null ? money(amt) : ''].filter(Boolean).join(' · ');
+      case 'order_edited': return [who, d.before && d.after ? Object.keys(d.after).filter((k) => (d.before[k] ?? '') !== (d.after[k] ?? '')).join(', ') : ''].filter(Boolean).join(' · ');
+      case 'settings_updated': { const ch = realChanges(d); return ch ? `${ch.length} change${ch.length === 1 ? '' : 's'}: ${ch.slice(0, 3).map((x) => fieldLabel(x.field)).join(', ')}${ch.length > 3 ? '…' : ''}` : ''; }
+      case 'status_changed': return d.from ? `${d.from} → ${d.to}` : '';
+      case 'score_entered': return d.homeLines ? `${d.away || 'Away'} ${d.awayLines.reduce((x, y) => x + y, 0)} – ${d.home || 'Home'} ${d.homeLines.reduce((x, y) => x + y, 0)}` : '';
+      case 'payout_marked_paid': case 'payout_marked_unpaid': return [d.period || a.target, d.winner, d.amountCents != null ? money(d.amountCents) : ''].filter(Boolean).join(' · ');
+      case 'result_verified': case 'result_mismatch': case 'result_approved_manually': return PERIOD_LABEL[a.target] || a.target || '';
+      default: return '';
+    }
   }
 
-  function auditDetails(a) {
-    let d;
-    try { d = a.details ? JSON.parse(a.details) : null; } catch { return ''; }
-    if (!d || typeof d !== 'object') return '';
-    if (a.action === 'status_changed') return html`<div class="audit-subject">${d.from} → <b>${d.to}</b></div>`;
-    if (a.action === 'member_updated' || a.action === 'deadline_reached' || a.action === 'result_approved_manually') return html`<div class="audit-subject small muted">${Object.entries(d).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</div>`;
-    if (d.reason) return html`<div class="audit-subject small muted">Reason: ${d.reason}</div>`;
-    return '';
+  const FIELD_LABELS = { title: 'Pool name', slug: 'Pool URL', price_cents: 'Price', deadline: 'Entry deadline', show_names: 'Show names', show_paid: 'Show paid status', show_player: 'Show player', notify_user_ids: 'Entry alert recipients', 'payment.methods': 'Payment methods', 'payment.venmo_handle': 'Venmo handle', 'payment.venmo_last4': 'Venmo last 4', 'payment.cash_instructions': 'Cash instructions', 'payouts.mode': 'Payout mode', 'payouts.pool_percent': 'Prize pool %', 'payouts.basis': 'Payouts based on', 'payouts.unsold': 'Unsold winning square', 'payouts.periods.q1': '1st quarter prize', 'payouts.periods.q2': 'Halftime prize', 'payouts.periods.q3': '3rd quarter prize', 'payouts.periods.final': 'Final prize', top_label: 'Top axis label', left_label: 'Side axis label', top_side: 'Top axis team', max_per_order: 'Max squares per checkout', grid: 'Grid size', digits_mode: 'Numbers across games' };
+  const fieldLabel = (f) => FIELD_LABELS[f] || ({ subtitle: 'Subtitle', description: 'Description', rules: 'Rules', privacy_notice: 'Privacy notice', lock_at: 'Lock picks at', scoring: 'Scoring', tiebreaker: 'Tiebreaker', 'payouts.places': 'Place payouts', 'collect.phone': 'Require phone', 'collect.player': 'Ask for player', 'collect.player_label': 'Player field label', 'collect.email': 'Email field', 'payment.other_label': 'Other method name', 'payment.other_instructions': 'Other instructions', 'payment.venmo_qr': 'Venmo QR code' })[f]
+    || f.split('.').pop().replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
+  const fmtVal = (field, v) => {
+    if (v == null || v === '') return '—';
+    if (typeof v === 'boolean') return v ? 'On' : 'Off';
+    if (field === 'price_cents') return money(v);
+    if (field === 'deadline' || field === 'lock_at') return fmtDate(v);
+    if (field === 'notify_user_ids' && st.members) return v.map((id) => st.members.members.find((m) => m.id === id)?.name || `#${id}`).join(', ') || '—';
+    if (Array.isArray(v)) return v.join(', ') || '—';
+    if (typeof v === 'object') return JSON.stringify(v);
+    const s = String(v);
+    return s.length > 160 ? `${s.slice(0, 160)}…` : s;
+  };
+
+  function activityTab() {
+    if (!st.audit) return html`<div class="page-loading" style="min-height:120px"><div class="spinner"></div></div>`;
+    const cat = st.auditCat || '';
+    const list = st.audit.filter((a) => !cat || actionInfo(a.action)[2] === cat);
+    const cats = [['', 'All'], ['entries', 'Entries'], ['payments', 'Payments'], ['game', 'Game'], ['setup', 'Setup']];
+    let lastDay = '';
+    return html`<div class="seg" role="group" aria-label="Filter activity" style="margin-bottom:.75rem">${cats.map(([v, l]) => html`<button type="button" data-audit-cat="${v}" aria-pressed="${cat === v}">${l}</button>`)}</div>
+      ${list.length ? html`<div class="card activity-card"><ol class="activity">${list.map((a) => {
+        const [ico, label] = actionInfo(a.action);
+        const day = fmtDate(a.created_at, { weekday: 'short', month: 'short', day: 'numeric' });
+        const showDay = day !== lastDay;
+        lastDay = day;
+        const sum = auditSummary(a);
+        return html`${showDay ? html`<li class="act-day">${day}</li>` : ''}<li><button type="button" class="act-row" data-audit="${a.id}">
+          <span class="act-ico" aria-hidden="true">${ico}</span>
+          <span class="act-main"><b>${label}</b>${sum ? html`<span class="act-sum">${sum}</span>` : ''}<small>${actorName(a.actor)}</small></span>
+          <time>${fmtDate(a.created_at, { hour: 'numeric', minute: '2-digit' })}</time><span class="act-go" aria-hidden="true">›</span></button></li>`;
+      })}</ol></div>` : html`<div class="empty card"><p>No activity${cat ? ' in this category' : ''} yet.</p></div>`}`;
+  }
+
+  function auditSheet(id) {
+    const a = st.audit.find((x) => x.id === id);
+    if (!a) return;
+    const [ico, label] = actionInfo(a.action);
+    const d = parseDetails(a) || {};
+    const subjects = a.subject || [];
+    const orderIds = [...new Set([a.orderId, ...subjects.map((s) => s.orderId)].filter(Boolean))];
+    const active = orderIds.filter((oid) => st.orders.orders.some((o) => o.id === oid));
+    const row = (k, v) => html`<dt>${k}</dt><dd>${v}</dd>`;
+    let body = '';
+    if (a.action === 'settings_updated' && d.changes) {
+      const ch = realChanges(d);
+      body = ch.length ? html`<div class="change-list">${ch.map((x) => html`<div class="change"><b>${fieldLabel(x.field)}</b><span class="from">${fmtVal(x.field, x.from)}</span><span class="arrow">→</span><span class="to">${fmtVal(x.field, x.to)}</span></div>`)}</div>` : html`<p class="muted small">Saved with no changes.</p>`;
+    } else if (a.action === 'order_edited' && d.before && d.after) {
+      const keys = Object.keys(d.after).filter((k) => (d.before[k] ?? '') !== (d.after[k] ?? ''));
+      body = keys.length ? html`<div class="change-list">${keys.map((k) => html`<div class="change"><b>${k[0].toUpperCase() + k.slice(1)}</b><span class="from">${fmtVal(k, k === 'method' ? methodName(d.before[k]) : d.before[k])}</span><span class="arrow">→</span><span class="to">${fmtVal(k, k === 'method' ? methodName(d.after[k]) : d.after[k])}</span></div>`)}</div>` : html`<p class="muted small">Saved with no changes.</p>`;
+    } else if (a.action === 'order_edited' && d.before) {
+      body = html`<p class="small muted">Before the edit: ${Object.entries(d.before).filter(([, v]) => v).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join(' · ')}</p>`;
+    } else if (a.action === 'score_entered' && d.homeLines) {
+      const lines = (arr) => (arr?.length ? arr.join(' · ') : '—');
+      body = html`<dl class="kv">${row(d.away || 'Away', html`${lines(d.awayLines)} <span class="muted">(${d.awayLines.reduce((x, y) => x + y, 0)})</span>${d.before ? html`<div class="small muted">was ${lines(d.before.awayLines)}</div>` : ''}`)}
+        ${row(d.home || 'Home', html`${lines(d.homeLines)} <span class="muted">(${d.homeLines.reduce((x, y) => x + y, 0)})</span>${d.before ? html`<div class="small muted">was ${lines(d.before.homeLines)}</div>` : ''}`)}${row('Game status', d.state)}</dl>`;
+    } else if (a.action === 'digits_published' && (d.top || d.games)) {
+      body = d.games ? html`<p class="small">New numbers drawn for each of ${d.games.length} games.</p>` : html`<dl class="kv">${row(c().settings.top_label, html`<span class="mono">${d.top.join(' ')}</span>`)}${row(c().settings.left_label, html`<span class="mono">${d.left.join(' ')}</span>`)}</dl>`;
+    } else if (a.action === 'games_set' && Array.isArray(d)) {
+      body = html`<ul class="small">${d.map((g) => html`<li>${g.name || g.event || 'Game'} <span class="muted">(${g.provider})</span></li>`)}</ul>`;
+    } else if (!subjects.length && Object.keys(d).length && !['reservation_created', 'entry_created', 'manual_reservation'].includes(a.action)) {
+      body = html`<dl class="kv">${Object.entries(d).filter(([k]) => k !== 'subject' && k !== 'items').map(([k, v]) => row(k.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase()), /cents$/i.test(k) ? money(v) : fmtVal(k, v)))}</dl>`;
+    }
+    const s = sheet({
+      title: `${ico} ${label}`,
+      body: html`<div class="stack">
+        <dl class="kv">${row('When', fmtDate(a.created_at, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}${row('By', actorName(a.actor))}
+          ${d.reason ? row('Reason', d.reason) : ''}${a.action === 'manual_reservation' ? row('Payment', d.paid ? 'Recorded as paid' : 'Unpaid') : ''}${d.changed != null ? row('Items changed', d.changed) : ''}
+          ${a.ip && a.actor !== 'system' && a.actor !== 'verifier' ? row('IP address', html`<span class="mono small">${a.ip}</span>`) : ''}</dl>
+        ${subjects.length ? subjects.map((x) => html`<div class="act-subject"><div class="row between"><b>${x.name}</b><b>${money(x.amountCents)}</b></div>
+            <div class="small muted">${x.squares?.length ? html`Squares <b>#${x.squares.join(', #')}</b> · ` : ''}${x.entries?.length ? html`${x.entries.join(', ')} · ` : ''}${methodName(x.method)} · <span class="mono">${x.reference}</span>${x.phone ? ` · ${x.phone}` : ''}</div></div>`)
+          : d.name ? html`<div class="act-subject"><div class="row between"><b>${d.name}</b>${d.amountCents != null ? html`<b>${money(d.amountCents)}</b>` : ''}</div>
+            <div class="small muted">${Array.isArray(d.squares) ? html`Squares <b>#${d.squares.map((i) => i + 1).join(', #')}</b> · ` : ''}${d.entryName ? `${d.entryName} · ` : ''}${d.method ? methodName(d.method) : ''}${d.reference ? html` · <span class="mono">${d.reference}</span>` : ''}${d.player ? ` · Player: ${d.player}` : ''}</div></div>` : ''}
+        ${body}
+        ${orderIds.length ? html`<div class="sheet-foot">${active.length ? active.slice(0, 2).map((oid) => html`<button class="btn btn-primary grow" data-audit-open="${oid}">Open entry${active.length > 1 ? ` · ${st.orders.orders.find((o) => o.id === oid).full_name}` : ''}</button>`) : html`<p class="small muted" style="margin:0">This entry has since been released.</p>`}</div>` : ''}
+      </div>`,
+    });
+    s.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-audit-open]');
+      if (!b) return;
+      s.close();
+      const oid = Number(b.dataset.auditOpen);
+      st.tab = 'entries';
+      history.replaceState({}, '', `${location.pathname}?tab=entries`);
+      render();
+      const card = root.querySelector(`[data-order-card="${oid}"]`);
+      card?.scrollIntoView({ block: 'center' });
+      card?.classList.add('flash');
+      orderSheet(oid);
+    });
   }
 
   // ---------------- Sheets ----------------
-  function orderSheet(orderId, squareIdx) {
+  function orderSheet(orderId, squareIdx = null) {
     const o = st.orders.orders.find((x) => x.id === orderId);
-    if (!o) return;
+    if (!o) return toast('That entry is no longer active', 'err');
+    const unpaid = o.items.filter((i) => i.payment_status !== 'paid');
+    const total = o.items.reduce((a, i) => a + i.amount_cents, 0);
     const s = sheet({
-      title: isSq() ? `Square #${squareIdx + 1}` : o.full_name,
-      body: html`<dl class="kv"><dt>Name</dt><dd>${o.full_name}</dd><dt>Phone</dt><dd>${o.phone ? html`<a href="tel:${o.phone.replace(/[^\d+]/g, '')}">${o.phone}</a>` : '—'}</dd>
-        ${o.email ? html`<dt>Email</dt><dd>${o.email}</dd>` : ''}<dt>Player</dt><dd>${playerLabel(o) || '—'}</dd><dt>Method</dt><dd>${methodName(o.payment_method)}</dd>
+      title: isSq() && squareIdx != null ? `Square #${squareIdx + 1}` : o.full_name,
+      body: html`<div class="order-sum ${unpaid.length ? 'is-unpaid' : 'is-paid'}"><b>${money(total)}</b><span>${unpaid.length ? `${money(unpaid.reduce((a, i) => a + i.amount_cents, 0))} awaiting payment` : 'Paid in full'} · ${methodName(o.payment_method)}</span></div>
+        <dl class="kv"><dt>Name</dt><dd>${o.full_name}</dd><dt>Phone</dt><dd>${o.phone ? html`<a href="tel:${o.phone.replace(/[^\d+]/g, '')}">${o.phone}</a>` : '—'}</dd>
+        ${o.email ? html`<dt>Email</dt><dd style="overflow-wrap:anywhere"><a href="mailto:${o.email}">${o.email}</a></dd>` : ''}<dt>Player</dt><dd>${playerLabel(o) || '—'}</dd>
         <dt>Reference</dt><dd class="mono">${o.reference}</dd><dt>Reserved</dt><dd>${fmtDate(o.created_at)}</dd>
-        ${isSq() ? html`<dt>Squares</dt><dd>${o.items.map((i) => html`<span class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" style="margin:0 .2rem .2rem 0">#${i.square_idx + 1}</span>`)}</dd>` : ''}</dl>
+        ${isSq() ? html`<dt>Squares</dt><dd>${o.items.map((i) => html`<span class="mini-sq-tag ${i.payment_status === 'paid' ? 'paid' : ''}" style="margin:0 .2rem .2rem 0">#${i.square_idx + 1}</span>`)}</dd>`
+          : html`<dt>Entries</dt><dd>${o.items.map((i) => i.entry_name).join(', ')}</dd>`}
+        ${o.notes ? html`<dt>Notes</dt><dd style="font-weight:500">${o.notes}</dd>` : ''}</dl>
         <div class="stack" style="margin-top:1rem">
-          ${(() => { const it = o.items.find((i) => i.square_idx === squareIdx); return it ? html`<button class="btn btn-block ${it.payment_status === 'paid' ? '' : 'btn-success'}" data-s-item="${it.id}" data-to="${it.payment_status === 'paid' ? 'unpaid' : 'paid'}">${it.payment_status === 'paid' ? `Mark #${squareIdx + 1} unpaid` : `✓ Mark #${squareIdx + 1} paid`}</button>` : ''; })()}
-          ${o.items.length > 1 ? html`<button class="btn btn-block btn-outline" data-s-order="${o.id}" data-to="paid">Mark all ${o.items.length} paid</button>` : ''}
-          <div class="row"><button class="btn grow" data-s-edit="${o.id}">Edit details</button><button class="btn btn-danger grow" data-s-release="${o.id}" ${isSq() ? html`data-sq="${squareIdx}"` : ''}>Release…</button></div></div>`,
+          ${(() => { const it = squareIdx != null && o.items.find((i) => i.square_idx === squareIdx); return it ? html`<button class="btn btn-block ${it.payment_status === 'paid' ? '' : 'btn-success'}" data-s-item="${it.id}" data-to="${it.payment_status === 'paid' ? 'unpaid' : 'paid'}">${it.payment_status === 'paid' ? `Mark #${squareIdx + 1} unpaid` : `✓ Mark #${squareIdx + 1} paid`}</button>` : ''; })()}
+          ${unpaid.length && (squareIdx == null || o.items.length > 1) ? html`<button class="btn btn-block ${squareIdx == null ? 'btn-success' : 'btn-outline'}" data-s-order="${o.id}" data-to="paid">✓ Mark ${o.items.length > 1 ? `all ${o.items.length} ` : ''}paid · ${money(total)}</button>` : ''}
+          ${!unpaid.length && squareIdx == null ? html`<button class="btn btn-block" data-s-order="${o.id}" data-to="unpaid">Mark unpaid</button>` : ''}
+          <div class="row"><button class="btn grow" data-s-edit="${o.id}">Edit details</button><button class="btn btn-danger grow" data-s-release="${o.id}" ${isSq() && squareIdx != null ? html`data-sq="${squareIdx}"` : ''}>Release…</button></div></div>`,
     });
     s.el.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
@@ -681,6 +816,10 @@ export async function contestPage(id) {
   on(root, 'click', '[data-action=manual]', manualSheet);
   on(root, 'input', '[data-filter]', (_e, el) => { st.filter[el.dataset.filter] = el.value; const pos = el.selectionStart; render(); const again = root.querySelector(`[data-filter="${el.dataset.filter}"]`); again?.focus(); if (pos != null && again?.setSelectionRange) again.setSelectionRange(pos, pos); });
   on(root, 'click', '[data-order-pay]', (_e, b) => setPay({ orderId: Number(b.dataset.orderPay) }, b.dataset.to));
+  on(root, 'click', '[data-open-order]', (_e, b) => orderSheet(Number(b.dataset.openOrder)));
+  on(root, 'click', '[data-seg]', (_e, b) => { st.filter.status = b.dataset.seg; render(); });
+  on(root, 'click', '[data-audit-cat]', (_e, b) => { st.auditCat = b.dataset.auditCat; render(); });
+  on(root, 'click', '[data-audit]', (_e, b) => auditSheet(Number(b.dataset.audit)));
   on(root, 'click', '[data-item-pay]', (_e, b) => setPay({ itemIds: [Number(b.dataset.itemPay)] }, b.dataset.to));
   on(root, 'click', '[data-edit]', (_e, b) => editSheet(Number(b.dataset.edit)));
   on(root, 'click', '[data-release]', (_e, b) => release(Number(b.dataset.release), null));
@@ -749,6 +888,15 @@ export async function contestPage(id) {
   });
 
   render();
+  // Deep link from the dashboard to-do or the activity log: ?tab=entries&order=123
+  const deepOrder = Number(params.get('order'));
+  if (deepOrder) {
+    history.replaceState({}, '', `${location.pathname}?tab=${st.tab}`);
+    const card = root.querySelector(`[data-order-card="${deepOrder}"]`);
+    card?.scrollIntoView({ block: 'center' });
+    card?.classList.add('flash');
+    orderSheet(deepOrder);
+  }
   // Live: refresh when the public board changes (new reservations, scores, sim ticks).
   let pending = null;
   feed = liveFeed(`/api/t/${T}/c/${c().slug}/events`, async () => {}, (rev) => {

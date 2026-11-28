@@ -31,10 +31,29 @@ function layout() {
     </aside>
     <main id="view" class="admin-main"></main>
     <nav class="admin-mobile-nav" aria-label="Admin">
-      ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
-      ${['owner', 'platform'].includes(ctx.info.role) ? html`<a href="${ROOT}/contributors" data-link data-nav="/contributors"><span class="ico">📇</span>People</a>` : ''}
+      ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span><span class="lbl">${l}</span></a>`)}
+      <button type="button" data-action="more" data-nav="/more" aria-haspopup="dialog"><span class="ico">☰</span><span class="lbl">More</span></button>
     </nav>
   </div>`);
+}
+
+function moreSheet() {
+  const isOwner = ['owner', 'platform'].includes(ctx.info.role);
+  const others = ctx.me.tenants.filter((t) => t.slug !== T);
+  const s = sheet({
+    title: 'More',
+    body: html`<div class="more-user"><span class="avatar">${(ctx.me.user.name || '?').slice(0, 1).toUpperCase()}</span><span><b>${ctx.me.user.name}</b><small>${ctx.me.user.email}</small></span></div>
+      <nav class="more-list" aria-label="More">
+        ${isOwner ? html`<a href="${ROOT}/contributors" data-link autofocus><span class="ico">📇</span>Contributors<small>Everyone who has entered your pools</small></a>` : ''}
+        <a href="${ROOT}/account" data-link ${isOwner ? '' : 'autofocus'}><span class="ico">👤</span>Account & password</a>
+        <a href="${boot.base || '/'}" target="_blank" rel="noopener"><span class="ico">↗</span>View public site</a>
+        ${ctx.me.user.isPlatformAdmin ? html`<a href="${boot.apex}platform"><span class="ico">🛡</span>Platform admin</a>` : ''}
+      </nav>
+      ${others.length ? html`<div class="more-label">Switch team site</div><nav class="more-list">${others.map((t) => html`<a href="${t.adminUrl}"><span class="ico">⇄</span>${t.name}<small>${t.slug}.${boot.baseDomain} · ${t.role}</small></a>`)}</nav>` : ''}
+      <nav class="more-list"><a href="${boot.apex}login?choose=1"><span class="ico">＋</span>Create another team site</a>
+        <button type="button" data-action="logout"><span class="ico">⏻</span>Sign out</button></nav>`,
+  });
+  s.el.addEventListener('click', (e) => { if (e.target.closest('a[data-link]')) s.close(); });
 }
 
 function sitesMenu(btn) {
@@ -118,11 +137,11 @@ function unpaidCard(orders) {
   return html`<div class="card todo-card"><div class="row between" style="align-items:center;margin-bottom:.5rem">
       <h3 class="card-title" style="margin:0">💰 To do: confirm payments <span class="chip">${orders.length}</span></h3><span class="small muted">${money(total)} outstanding</span></div>
     <div class="todo-list">${show.map((o) => html`<div class="todo-item" data-todo="${o.id}">
-      <div class="ti-main"><b>${o.full_name}</b> <span class="muted small">· ${o.title}</span>
-        <div class="small muted">${o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${o.squares}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`} · ${o.payment_method === 'venmo' ? 'Venmo' : o.payment_method === 'cash' ? 'Cash' : 'Other'} · <span class="mono">${o.reference}</span> · ${ago(o.created_at)}</div></div>
+      <a class="ti-main" href="${ROOT}/contests/${o.contest_id}?tab=entries&order=${o.id}" data-link><b>${o.full_name}</b><small class="ellipsis">${o.title}</small>
+        <small>${o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${o.squares}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`} · ${o.payment_method === 'venmo' ? 'Venmo' : o.payment_method === 'cash' ? 'Cash' : 'Other'} · ${ago(o.created_at)}</small></a>
       <b class="ti-amt">${money(o.due_cents)}</b>
       <div class="ti-actions"><button class="btn btn-sm btn-primary" data-mark-paid="${o.id}" data-contest="${o.contest_id}">✓ Paid</button>
-        <a class="btn btn-sm btn-ghost" href="${ROOT}/contests/${o.contest_id}?tab=entries" data-link>View</a></div>
+        <a class="btn btn-sm btn-ghost" href="${ROOT}/contests/${o.contest_id}?tab=entries&order=${o.id}" data-link>Details</a></div>
     </div>`)}</div>
     ${orders.length > show.length ? html`<p class="small muted" style="margin:.6rem 0 0">+ ${orders.length - show.length} more — open a pool's Entries tab to see them all.</p>` : ''}
   </div>`;
@@ -204,14 +223,14 @@ async function branding() {
   const b = { ...t.branding };
   const colorField = (key, label) => html`<label class="color-field"><input type="color" name="${key}" value="${b[key]}"><span>${label}<small data-hex="${key}">${b[key]}</small></span></label>`;
   setView(html`<div class="page-head"><h1>Branding</h1><div class="actions"><a class="btn" href="${t.publicUrl}" target="_blank" rel="noopener">View site ↗</a></div></div>
-    <div class="grid-2" style="align-items:start;gap:1.25rem">
+    <div class="brand-layout">
       <form class="card" id="brand-form" novalidate>
         <h3 class="card-title">Team identity</h3>
         <label class="field"><span>Team / organization name</span><input name="name" value="${t.name}" required maxlength="80"></label>
         <label class="field"><span>Tagline</span><input name="tagline" value="${t.tagline}" maxlength="80" placeholder="Travel Baseball"></label>
         <div class="field"><span class="label">Logo</span>
           <div class="logo-drop">${b.logo ? html`<img src="${safeUrl(b.logo)}" alt="">` : html`<div class="muted small" style="width:96px;text-align:center">No logo</div>`}
-            <div class="stack" style="flex:1"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-upload="logo">
+            <div class="stack" style="flex:1"><label class="btn btn-sm file-btn">${b.logo ? 'Replace logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-upload="logo"></label>
               <span class="hint">PNG with transparency works best. Max 3 MB. Shown as-is — never stretched.</span>
               ${b.logo ? html`<button type="button" class="link-btn small" data-action="remove-logo">Remove logo</button>` : ''}</div></div></div>
         <label class="field"><span>Logo alt text</span><input name="logo_alt" value="${b.logo_alt || ''}" maxlength="120" placeholder="${t.name} logo"></label>
@@ -226,9 +245,9 @@ async function branding() {
         <div class="field"><span class="label">Header style</span><div class="radio-cards">
           ${[['dark', 'Dark'], ['brand', 'Team color'], ['light', 'Light']].map(([v, l]) => html`<label class="radio-card"><input type="radio" name="hero_style" value="${v}" ${b.hero_style === v ? 'checked' : ''}>${l}</label>`)}</div></div>
         <p class="error-text" data-error></p>
-        <button class="btn btn-primary btn-lg" type="submit">Save branding</button>
+        <button class="btn btn-primary btn-lg brand-save" type="submit">Save branding</button>
       </form>
-      <div style="position:sticky;top:1rem"><h3 class="card-title">Live preview</h3><div id="pv"></div>
+      <div class="pv-wrap"><h3 class="card-title">Live preview</h3><div id="pv"></div>
         <p class="small muted" style="margin-top:.75rem">Square colors for Reserved (yellow outline) and Paid (green outline) are fixed so everyone can read the board at a glance.</p></div>
     </div>`);
   const form = $('#brand-form');
@@ -289,34 +308,36 @@ async function team() {
   setView(html`<div class="page-head"><h1>Team</h1></div>
     <div class="card" id="players"><h3 class="card-title">🧢 Players <span class="chip">${players.length}</span></h3>
       <p class="small muted">Families pick from this list when they enter a pool, so every entry is credited to the right player. Removing a player hides them from new entries — past results keep their name and number.</p>
-      ${players.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th style="width:5rem">#</th><th>Name</th><th>Squares</th><th>Raised</th><th></th></tr></thead><tbody>
+      ${players.length ? html`<ul class="people-list">
         ${players.map((p) => (editing === p.id
-          ? html`<tr><td colspan="5"><form class="row" data-edit-player="${p.id}" novalidate style="gap:.4rem">
-              <input class="input" name="number" value="${p.number}" placeholder="#" maxlength="4" style="width:4.5rem">
-              <input class="input" name="firstName" value="${p.first_name}" placeholder="First" required maxlength="40" style="flex:1 1 8rem">
-              <input class="input" name="lastName" value="${p.last_name}" placeholder="Last" maxlength="40" style="flex:1 1 8rem">
-              <button class="btn btn-sm btn-primary" type="submit">Save</button><a class="btn btn-sm" href="${ROOT}/team" data-link>Cancel</a></form></td></tr>`
-          : html`<tr><td><b class="mono">${p.number ? `#${p.number}` : '—'}</b></td><td>${p.first_name} ${p.last_name}</td><td><b>${p.squares}</b>${p.picks ? html` <span class="small muted">+ ${p.picks} pick'em</span>` : ''}</td>
-              <td><b style="color:var(--ok)">${money(p.raisedCents)}</b>${p.pendingCents ? html`<div class="small muted">${money(p.pendingCents)} unpaid</div>` : ''}</td>
-              <td class="actions-cell"><a class="btn btn-xs" href="${ROOT}/team?edit=${p.id}#players" data-link>Edit</a> <button class="btn btn-xs btn-danger" data-remove-player="${p.id}" data-name="${p.first_name} ${p.last_name}">Remove</button></td></tr>`))}
-      </tbody></table></div>` : html`<p class="notice small">No players yet. Add your roster below.</p>`}
-      <form class="row" id="add-player" novalidate style="gap:.4rem;margin-top:.9rem">
-        <input class="input" name="number" placeholder="#" maxlength="4" style="width:4.5rem" inputmode="numeric">
-        <input class="input" name="firstName" placeholder="First name" required maxlength="40" style="flex:1 1 8rem">
-        <input class="input" name="lastName" placeholder="Last name" maxlength="40" style="flex:1 1 8rem">
-        <button class="btn btn-primary btn-sm" type="submit">＋ Add player</button></form>
+          ? html`<li class="is-editing"><form class="player-form" data-edit-player="${p.id}" novalidate>
+              <input class="input" name="number" value="${p.number}" placeholder="#" maxlength="4" inputmode="numeric" aria-label="Number">
+              <input class="input" name="firstName" value="${p.first_name}" placeholder="First" required maxlength="40" aria-label="First name">
+              <input class="input" name="lastName" value="${p.last_name}" placeholder="Last" maxlength="40" aria-label="Last name">
+              <span class="pf-actions"><a class="btn btn-sm" href="${ROOT}/team" data-link>Cancel</a><button class="btn btn-sm btn-primary" type="submit">Save</button></span></form></li>`
+          : html`<li><span class="jersey">${p.number || '–'}</span>
+              <span class="pl-main"><b>${p.first_name} ${p.last_name}</b><small><b class="m-only" style="color:var(--ok)">${money(p.raisedCents)} · </b>${p.squares} square${p.squares === 1 ? '' : 's'}${p.picks ? ` · ${p.picks} pick'em` : ''}${p.pendingCents ? ` · ${money(p.pendingCents)} unpaid` : ''}</small></span>
+              <b class="pl-raised">${money(p.raisedCents)}</b>
+              <span class="pl-actions"><a class="icon-btn" href="${ROOT}/team?edit=${p.id}#players" data-link aria-label="Edit ${p.first_name}" title="Edit">✏️</a><button class="icon-btn" data-remove-player="${p.id}" data-name="${p.first_name} ${p.last_name}" aria-label="Remove ${p.first_name}" title="Remove">🗑</button></span></li>`))}
+      </ul>` : html`<p class="notice small">No players yet. Add your roster below.</p>`}
+      <form class="player-form add" id="add-player" novalidate>
+        <input class="input" name="number" placeholder="#" maxlength="4" inputmode="numeric" aria-label="Number">
+        <input class="input" name="firstName" placeholder="First name" required maxlength="40" aria-label="First name">
+        <input class="input" name="lastName" placeholder="Last name" maxlength="40" aria-label="Last name">
+        <span class="pf-actions"><button class="btn btn-primary btn-sm" type="submit">＋ Add player</button></span></form>
       <details style="margin-top:.75rem"><summary class="small" style="cursor:pointer;font-weight:700">Paste a whole roster</summary>
         <form id="bulk-players" novalidate style="margin-top:.5rem"><textarea class="input" name="list" rows="6" placeholder="One player per line, e.g.\n12 Jake Smith\n7 Ava Martinez\nLeo Chen"></textarea>
           <button class="btn btn-sm" type="submit" style="margin-top:.5rem">Add all</button></form></details>
       ${archived.length ? html`<details style="margin-top:.75rem"><summary class="small muted" style="cursor:pointer">Removed players (${archived.length})</summary>
         <ul class="small">${archived.map((p) => html`<li>${p.number ? `#${p.number} ` : ''}${p.first_name} ${p.last_name} <button class="link-btn small" data-restore-player="${p.id}">Restore</button></li>`)}</ul></details>` : ''}
     </div>
-    <div class="card"><h3 class="card-title">Admins</h3>
-      <div class="table-wrap"><table class="table cards"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
-      ${data.members.map((m) => html`<tr><td data-label="Name"><b>${m.name}</b>${m.id === data.me ? html` <span class="chip">You</span>` : ''}</td><td data-label="Email">${m.email}</td><td data-label="Role"><span class="chip ${m.role === 'owner' ? 'chip-owner' : ''}">${m.role === 'owner' ? 'Owner' : 'Admin'}</span></td>
-        <td data-label="Last sign-in" class="small">${m.last_login_at ? fmtDate(m.last_login_at) : '—'}</td>
-        <td class="actions-cell">${isOwner || m.id === data.me ? html`<button class="btn btn-xs" data-edit-member="${m.id}">Edit</button>` : ''}${isOwner && m.id !== data.me ? html` <button class="btn btn-xs btn-danger" data-remove="${m.id}">Remove</button>` : ''}</td></tr>`)}
-      </tbody></table></div>
+    <div class="card"><h3 class="card-title">Admins <span class="chip">${data.members.length}</span></h3>
+      <ul class="people-list">
+      ${data.members.map((m) => html`<li><span class="avatar">${(m.name || '?').slice(0, 1).toUpperCase()}</span>
+        <span class="pl-main"><b>${m.name}${m.id === data.me ? html` <span class="chip">You</span>` : ''}</b><small class="ellipsis">${m.email}</small><small><b class="m-only">${m.role === 'owner' ? 'Owner' : 'Admin'} · </b>${m.last_login_at ? `Last sign-in ${fmtDate(m.last_login_at, { month: 'short', day: 'numeric' })}` : 'Never signed in'}</small></span>
+        <span class="chip ${m.role === 'owner' ? 'chip-owner' : ''}">${m.role === 'owner' ? 'Owner' : 'Admin'}</span>
+        <span class="pl-actions">${isOwner || m.id === data.me ? html`<button class="icon-btn" data-edit-member="${m.id}" aria-label="Edit ${m.name}" title="Edit">✏️</button>` : ''}${isOwner && m.id !== data.me ? html`<button class="icon-btn" data-remove="${m.id}" aria-label="Remove ${m.name}" title="Remove">🗑</button>` : ''}</span></li>`)}
+      </ul>
       <p class="small muted" style="margin:.6rem 0 0"><b>Owner</b> — everything, including team settings, branding and admins. <b>Admin</b> — manage pools, entries and payments.
 </p>
       ${data.invites.length ? html`<h4 style="margin-top:1rem">Pending invites</h4><ul>${data.invites.map((i) => html`<li>${i.email} (${i.role}) · expires ${fmtDate(i.expires_at, { dateStyle: 'medium' })} ${isOwner ? html`<button class="link-btn small" data-revoke="${i.id}">Revoke</button>` : ''}</li>`)}</ul>` : ''}
@@ -435,7 +456,7 @@ function highlightNav() {
   const p = location.pathname.slice(ROOT.length) || '/';
   for (const a of document.querySelectorAll('[data-nav]')) {
     const n = a.dataset.nav;
-    const active = n === '/' ? p === '/' || /^\/contests\/\d+/.test(p) : p.startsWith(n);
+    const active = n === '/' ? p === '/' || /^\/contests\/\d+/.test(p) : n === '/more' ? ['/contributors', '/account'].some((x) => p.startsWith(x)) : p.startsWith(n);
     if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
 }
@@ -477,6 +498,7 @@ async function init() {
     navigate(a.getAttribute('href'));
   });
   on(document, 'click', '[data-action=menu]', (_e, b) => userMenu(b));
+  on(document, 'click', '[data-action=more]', () => moreSheet());
   on(document, 'click', '[data-action=sites]', (_e, b) => sitesMenu(b));
   on(document, 'click', '[data-action=logout]', async () => { await api('/auth/logout', { method: 'POST' }); location.assign(`${boot.base}/login`); });
   on(document, 'click', '[data-copy]', async (_e, b) => { await navigator.clipboard?.writeText(b.dataset.copy); toast('Copied!', 'ok'); });
