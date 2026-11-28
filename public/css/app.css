@@ -123,6 +123,8 @@ p { margin: 0 0 .8em; }
 .radio-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .6rem; }
 .radio-card { position: relative; display: flex; flex-direction: column; gap: .15rem; padding: .85rem; border: 2px solid var(--line-2); border-radius: 12px; cursor: pointer; background: #fff; font-weight: 700; }
 .radio-card small { font-weight: 400; color: var(--muted); }
+/* Compact controls never wrap their label; containers must wrap or scroll instead. */
+.btn, .chip, .pay-badge, .seg button, .tabs button, .preset, .mini-sq-tag, .admin-mobile-nav .lbl { white-space: nowrap; }
 .radio-card input { position: absolute; opacity: 0; }
 .radio-card:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 7%, white); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent); }
 .radio-card:has(input:focus-visible) { outline: 3px solid var(--brand); }
@@ -202,7 +204,8 @@ p { margin: 0 0 .8em; }
 .alert-opt-group legend { padding: 0; }
 .alert-radio { border-bottom: 0; padding: .45rem 0 .45rem .4rem; }
 .alerts-help ol { padding-left: 1.2rem; line-height: 1.7; }
-.quick-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: .45rem; min-height: 48px; padding: .5rem .75rem; border-radius: 12px; border: 2px solid var(--dark); background: var(--dark); color: var(--dark-ink); font-family: var(--font-head); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: .9rem; line-height: 1.1; cursor: pointer; }
+.quick-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: .45rem; min-height: 48px; padding: .5rem .75rem; border-radius: 12px; border: 2px solid var(--dark); background: var(--dark); color: var(--dark-ink); font-family: var(--font-head); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: .9rem; line-height: 1.1; cursor: pointer; white-space: nowrap; min-width: 0; }
+@media (max-width: 360px) { .contest .quick .quick-btn { font-size: .7rem; letter-spacing: .02em; gap: .3rem; padding: .4rem .35rem; } }
 .quick-btn + .quick-btn { background: var(--surface); color: var(--ink); }
 .quick-btn i { font-style: normal; font-size: 1.05rem; }
 .quick-btn:hover { filter: brightness(1.08); }
@@ -733,6 +736,14 @@ p { margin: 0 0 .8em; }
 .mk-nav nav { display: flex; align-items: center; gap: 1.1rem; font-weight: 600; font-size: .95rem; }
 .mk-nav nav a:not(.btn) { text-decoration: none; color: var(--ink-2); }
 @media (max-width: 760px) { .mk-nav nav a:not(.btn):not(.mk-signin) { display: none; } }
+.mk-nav nav a { white-space: nowrap; }
+@media (max-width: 400px) {
+  .mk-nav { gap: .5rem; }
+  .mk-nav nav { gap: .6rem; font-size: .86rem; }
+  .mk-nav nav .btn { padding: .35rem .65rem; }
+  .mk-logo { font-size: 1.1rem; gap: .4rem; white-space: nowrap; }
+  .mk-mark { width: 30px; height: 30px; font-size: .85rem; }
+}
 .mk-hero { display: grid; grid-template-columns: 1fr; gap: 2rem; padding: clamp(2rem, 6vw, 5rem) clamp(1rem, 4vw, 3rem); max-width: 1240px; margin: 0 auto; align-items: center; }
 @media (min-width: 960px) { .mk-hero { grid-template-columns: 1.15fr .85fr; } }
 .mk-eyebrow { font-weight: 800; color: var(--brand); text-transform: uppercase; letter-spacing: .12em; font-size: .8rem; }
@@ -907,9 +918,9 @@ p { margin: 0 0 .8em; }
 /* Entries */
 .entries-tools { display: grid; gap: .5rem; margin-bottom: .85rem; }
 .entries-tools .input { min-height: 44px; }
-.entries-tools-row { display: flex; gap: .5rem; align-items: center; }
-.entries-tools-row select.input { flex: 1 1 auto; width: auto; min-width: 0; }
-.entries-tools-row .btn { flex: none; }
+.entries-tools-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.entries-tools-row select.input { flex: 1 1 9rem; width: auto; min-width: 0; }
+.entries-tools-row .btn { flex: 1 0 auto; }
 @media (min-width: 760px) { .entries-tools { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; } }
 .entry-list { display: grid; gap: .65rem; grid-template-columns: 1fr; }
 @media (min-width: 1100px) { .entry-list { grid-template-columns: 1fr 1fr; } }
@@ -1035,7 +1046,7 @@ p { margin: 0 0 .8em; }
   .pv-wrap > p { font-size: .78rem; }
   .brand-save { position: sticky; bottom: calc(66px + var(--safe-b)); z-index: 5; box-shadow: var(--shadow-lg); }
   .brand-layout .radio-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
-  .brand-layout .radio-card { padding: .6rem .5rem; justify-content: center; text-align: center; font-size: .88rem; }
+  .brand-layout .radio-card { padding: .6rem .35rem; justify-content: center; text-align: center; font-size: clamp(.76rem, 3.6vw, .88rem); white-space: nowrap; }
 }
 .brand-save { width: 100%; }
 @media (min-width: 900px) { .brand-save { width: auto; } }
@@ -1055,8 +1066,8 @@ p { margin: 0 0 .8em; }
   .kpi small { display: block; line-height: 1.25; }
   .kpi b small { display: inline; }
   .admin-main .activity-card { padding: .25rem 0; }
-  .page-head .actions { flex-wrap: nowrap; }
-  .page-head .actions .btn { flex: 1 1 0; min-width: 0; min-height: 42px; padding: .45rem .5rem; font-size: .86rem; white-space: nowrap; }
+  .page-head .actions { flex-wrap: wrap; }
+  .page-head .actions .btn { flex: 1 1 auto; min-height: 42px; padding: .45rem .75rem; font-size: .86rem; }
   .admin-main .tabs { margin-left: -.75rem; margin-right: -.75rem; padding-left: .5rem; padding-right: .5rem; }
   .admin-main .tabs button { padding: .7rem .65rem; font-size: .82rem; }
   .contest-row { padding: .8rem .85rem; }
@@ -1109,6 +1120,7 @@ p { margin: 0 0 .8em; }
 .settings-form .grid-2 { gap: 0 1rem; }
 .settings-form .field > span:first-child { font-weight: 700; display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: .4rem; }
 .settings-form .field > span:first-child .row { flex-wrap: nowrap; }
+.settings-form .field > span:first-child > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-form .field .chip { font-size: .62rem; padding: .12rem .45rem; }
 .settings-form input { font-family: inherit; }
 .setting-row { display: flex; align-items: flex-start; gap: .6rem; padding: .6rem 0 .9rem; }

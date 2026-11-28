@@ -206,7 +206,7 @@ export function landingPage() {
     <article><i>💸</i><h3>Venmo &amp; cash tracking</h3><p>Show your QR code, track paid vs. unpaid with yellow/green outlines, and export to CSV in a click.</p></article>
     <article><i>⭐</i><h3>Remembers your boxes</h3><p>Every device remembers its own squares, so families can find their boxes instantly on game day.</p></article>
     <article><i>🖨️</i><h3>Print-perfect</h3><p>One click prints a clean, full-page board with names and numbers for the fridge or the team tent.</p></article>
-    <article><i>🧪</i><h3>Demo mode</h3><p>Make a demo copy, fill it with fake fans and simulate a whole game in a minute before you go live.</p></article>
+    <article><i>🧪</i><h3>Demo mode</h3><p>Create a practice pool in demo mode, fill it with fake fans and simulate a whole game in a minute before you go live.</p></article>
     <article><i>🔒</i><h3>Safe &amp; private</h3><p>Phone numbers stay private. Atomic reservations mean no double-booked squares — ever.</p></article>
   </div>
 </section>
