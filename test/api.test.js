@@ -278,6 +278,9 @@ test('roster: pick a player on entry, edits sync to open pools, removal keeps hi
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const order = () => ({ ...db.get("SELECT player_id, player_name, player_number FROM orders WHERE reference = ?", r.body.order.reference) });
   assert.deepEqual(order(), { player_id: jake.id, player_name: 'Jake Smith', player_number: '12' });
+  const statsFor = async (q) => (await agent.get(`/api/admin/t/${T}/players${q}`)).body.players.find((p) => p.id === jake.id).squares;
+  assert.equal(await statsFor(`?contests=${c.body.contest.id}`), 1, 'stats limited to the selected pool');
+  assert.equal(await statsFor('?contests=999999'), 0, 'other pools excluded');
 
   await agent.patch(`/api/admin/t/${T}/players/${jake.id}`).set('x-csrf-token', csrf).send({ number: '21', firstName: 'Jacob', lastName: 'Smith' });
   assert.equal(order().player_number, '21', 'open pool picks up the edit');

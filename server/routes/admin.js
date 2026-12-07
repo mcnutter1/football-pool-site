@@ -275,8 +275,11 @@ export function adminRoutes(db) {
   // ---------- Players (roster) ----------
   r.get('/t/:t/players', member, (req, res) => {
     const players = listPlayers(db, req.tenant.id, { includeArchived: req.query.archived === '1' });
+    // Optional ?contests=1,2,3 limits the stats to the selected pools.
+    const ids = [...new Set(String(req.query.contests || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+    const only = ids.length ? ` AND c.id IN (${ids.map(() => '?').join(',')})` : '';
     const counts = new Map(db.all(`SELECT player_id, COUNT(*) n FROM orders o JOIN contests c ON c.id = o.contest_id
-      WHERE c.tenant_id = ? AND o.player_id IS NOT NULL AND o.source != 'demo' AND c.is_demo = 0 GROUP BY player_id`, req.tenant.id).map((x) => [x.player_id, x.n]));
+      WHERE c.tenant_id = ? AND o.player_id IS NOT NULL AND o.source != 'demo' AND c.is_demo = 0${only} GROUP BY player_id`, req.tenant.id, ...ids).map((x) => [x.player_id, x.n]));
     // Squares/entries credited to each player, and the money they brought in (paid vs still owed).
     const stats = new Map(db.all(`SELECT o.player_id,
         SUM(CASE WHEN i.kind = 'sq' THEN 1 ELSE 0 END) squares, SUM(CASE WHEN i.kind = 'pk' THEN 1 ELSE 0 END) picks,
@@ -284,7 +287,7 @@ export function adminRoutes(db) {
       FROM orders o JOIN contests c ON c.id = o.contest_id
       JOIN (SELECT order_id, amount_cents, payment_status, 'sq' kind FROM reservations WHERE released_at IS NULL
             UNION ALL SELECT order_id, amount_cents, payment_status, 'pk' kind FROM pickem_entries WHERE released_at IS NULL) i ON i.order_id = o.id
-      WHERE c.tenant_id = ? AND c.is_demo = 0 AND o.player_id IS NOT NULL AND o.source != 'demo' GROUP BY o.player_id`, req.tenant.id).map((x) => [x.player_id, x]));
+      WHERE c.tenant_id = ? AND c.is_demo = 0 AND o.player_id IS NOT NULL AND o.source != 'demo'${only} GROUP BY o.player_id`, req.tenant.id, ...ids).map((x) => [x.player_id, x]));
     res.json({ players: players.map((p) => {
       const st = stats.get(p.id) || {};
       return { ...p, entries: counts.get(p.id) || 0, squares: st.squares || 0, picks: st.picks || 0, raisedCents: st.raised || 0, pendingCents: st.pending || 0 };

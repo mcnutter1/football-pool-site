@@ -320,16 +320,29 @@ async function branding() {
 }
 
 // ---------------- Team ----------------
+const poolsKey = () => `tph:team-pools:${T}`;
+// null = every pool (including ones created later); otherwise an explicit list of contest ids.
+function savedPools() {
+  try { const v = JSON.parse(localStorage.getItem(poolsKey())); return Array.isArray(v) ? v.map(Number) : null; } catch { return null; }
+}
+const zeroStats = (p) => ({ ...p, entries: 0, squares: 0, picks: 0, raisedCents: 0, pendingCents: 0 });
+async function loadPlayers(ids) {
+  const r = await api(`/admin/t/${T}/players?archived=1${ids?.length ? `&contests=${ids.join(',')}` : ''}`);
+  return ids && !ids.length ? r.players.map(zeroStats) : r.players;
+}
+
 async function team() {
-  const [data, all] = await Promise.all([api(`/admin/t/${T}/members`), api(`/admin/t/${T}/players?archived=1`)]);
-  const players = all.players.filter((p) => !p.archived_at);
-  const archived = all.players.filter((p) => p.archived_at);
+  const saved = savedPools();
+  const [data, { contests }, allPlayers] = await Promise.all([api(`/admin/t/${T}/members`), api(`/admin/t/${T}/contests`), loadPlayers(saved)]);
+  const pools = contests.filter((c) => !c.isDemo);
+  let picked = saved && saved.filter((id) => pools.some((c) => c.id === id));
+  if (picked && picked.length === pools.length) picked = null;
+  let players = allPlayers.filter((p) => !p.archived_at);
+  const archived = allPlayers.filter((p) => p.archived_at);
   const isOwner = ctx.info.role === 'owner' || ctx.info.role === 'platform';
   const editing = Number(new URLSearchParams(location.search).get('edit')) || null;
-  setView(html`<div class="page-head"><h1>Team</h1></div>
-    <div class="card" id="players"><h3 class="card-title">🧢 Players <span class="chip">${players.length}</span></h3>
-      <p class="small muted">Families pick from this list when they enter a pool, so every entry is credited to the right player. Removing a player hides them from new entries — past results keep their name and number.</p>
-      ${players.length ? html`<ul class="people-list">
+  const poolType = (c) => (c.type === 'squares' ? `Squares ${c.settings.grid}×${c.settings.grid}` : "Pick'em");
+  const playerRows = () => (players.length ? html`<ul class="people-list">
         ${players.map((p) => (editing === p.id
           ? html`<li class="is-editing"><form class="player-form" data-edit-player="${p.id}" novalidate>
               <input class="input" name="number" value="${p.number}" placeholder="#" maxlength="4" inputmode="numeric" aria-label="Number">
@@ -340,7 +353,26 @@ async function team() {
               <span class="pl-main"><b>${p.first_name} ${p.last_name}</b><small><b class="m-only" style="color:var(--ok)">${money(p.raisedCents)} · </b>${p.squares} square${p.squares === 1 ? '' : 's'}${p.picks ? ` · ${p.picks} pick'em` : ''}${p.pendingCents ? ` · ${money(p.pendingCents)} unpaid` : ''}</small></span>
               <b class="pl-raised">${money(p.raisedCents)}</b>
               <span class="pl-actions"><a class="icon-btn" href="${ROOT}/team?edit=${p.id}#players" data-link aria-label="Edit ${p.first_name}" title="Edit">✏️</a><button class="icon-btn" data-remove-player="${p.id}" data-name="${p.first_name} ${p.last_name}" aria-label="Remove ${p.first_name}" title="Remove">🗑</button></span></li>`))}
-      </ul>` : html`<p class="notice small">No players yet. Add your roster below.</p>`}
+      </ul>` : html`<p class="notice small">No players yet. Add your roster below.</p>`);
+  const totals = () => {
+    const sum = (k) => players.reduce((a, p) => a + (p[k] || 0), 0);
+    return html`<span><b style="color:var(--ok)">${money(sum('raisedCents'))}</b> raised</span><span>${sum('squares')} squares</span>${sum('picks') ? html`<span>${sum('picks')} pick'em</span>` : ''}${sum('pendingCents') ? html`<span style="color:var(--warn)">${money(sum('pendingCents'))} unpaid</span>` : ''}`;
+  };
+  setView(html`<div class="page-head"><h1>Team</h1></div>
+    <div class="card" id="players"><div class="players-head"><h3 class="card-title">🧢 Players <span class="chip">${players.length}</span></h3>
+      ${pools.length ? html`<div class="ms" id="pool-filter">
+        <button type="button" class="ms-btn" aria-haspopup="true" aria-expanded="false" aria-controls="pool-filter-panel">
+          <span class="ms-pre">Stats for</span><span class="ms-label"></span><span class="ms-caret" aria-hidden="true"></span></button>
+        <div class="ms-panel" id="pool-filter-panel" role="group" aria-label="Pools to include in player stats" hidden>
+          <label class="ms-opt ms-all"><input type="checkbox" data-ms-all><span class="ms-box" aria-hidden="true"></span>
+            <span class="ms-text"><b>All pools</b><small>${pools.length} pool${pools.length === 1 ? '' : 's'}</small></span></label>
+          <div class="ms-list">${pools.map((c) => html`<label class="ms-opt"><input type="checkbox" value="${c.id}"><span class="ms-box" aria-hidden="true"></span>
+            <span class="ms-text"><b>${c.title}</b><small>${poolType(c)} · ${c.status}</small></span></label>`)}</div>
+          <div class="ms-foot"><button type="button" class="btn btn-sm btn-ghost" data-ms-none>Clear</button><button type="button" class="btn btn-sm btn-primary" data-ms-done>Done</button></div>
+        </div></div>` : ''}</div>
+      <div class="team-totals" id="team-totals" aria-live="polite">${totals()}</div>
+      <p class="small muted">Families pick from this list when they enter a pool, so every entry is credited to the right player. Removing a player hides them from new entries — past results keep their name and number.</p>
+      <div id="player-rows">${playerRows()}</div>
       <form class="player-form add" id="add-player" novalidate>
         <input class="input" name="number" placeholder="#" maxlength="4" inputmode="numeric" aria-label="Number">
         <input class="input" name="firstName" placeholder="First name" required maxlength="40" aria-label="First name">
@@ -431,6 +463,57 @@ async function team() {
     route();
   });
   on(view(), 'click', '[data-restore-player]', async (_e, b) => { await api(`/admin/t/${T}/players/${b.dataset.restorePlayer}/restore`, { method: 'POST' }); route(); });
+  const ms = $('#pool-filter');
+  if (ms) {
+    const btn = $('.ms-btn', ms);
+    const panel = $('.ms-panel', ms);
+    const boxes = [...ms.querySelectorAll('.ms-list input')];
+    const allBox = $('[data-ms-all]', ms);
+    let seq = 0;
+    const sync = () => {
+      const sel = picked ? new Set(picked) : null;
+      boxes.forEach((b) => { b.checked = !sel || sel.has(Number(b.value)); });
+      allBox.checked = !sel;
+      allBox.indeterminate = !!sel && sel.size > 0;
+      const one = sel?.size === 1 && pools.find((c) => sel.has(c.id));
+      $('.ms-label', ms).textContent = !sel ? 'All pools' : !sel.size ? 'No pools' : one ? one.title : `${sel.size} of ${pools.length} pools`;
+      ms.classList.toggle('is-filtered', !!sel);
+    };
+    const apply = async () => {
+      sync();
+      if (picked) localStorage.setItem(poolsKey(), JSON.stringify(picked)); else localStorage.removeItem(poolsKey());
+      const n = ++seq;
+      ms.classList.add('is-loading');
+      try {
+        const list = await loadPlayers(picked);
+        if (n !== seq) return;
+        players = list.filter((p) => !p.archived_at);
+        $('#player-rows').innerHTML = String(playerRows());
+        $('#team-totals').innerHTML = String(totals());
+      } catch (err) { toast(err.message, 'err'); } finally { if (n === seq) ms.classList.remove('is-loading'); }
+    };
+    const open = (v) => {
+      panel.hidden = !v;
+      btn.setAttribute('aria-expanded', String(v));
+      if (v) (boxes.find((b) => b.checked) || allBox).focus();
+    };
+    btn.addEventListener('click', () => open(panel.hidden));
+    allBox.addEventListener('change', () => { picked = allBox.checked ? null : []; apply(); });
+    boxes.forEach((b) => b.addEventListener('change', () => {
+      const ids = boxes.filter((x) => x.checked).map((x) => Number(x.value));
+      picked = ids.length === pools.length ? null : ids;
+      apply();
+    }));
+    $('[data-ms-none]', ms).addEventListener('click', () => { picked = []; apply(); });
+    $('[data-ms-done]', ms).addEventListener('click', () => { open(false); btn.focus(); });
+    ms.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { e.stopPropagation(); open(false); btn.focus(); } });
+    const outside = (e) => {
+      if (!document.body.contains(ms)) { document.removeEventListener('click', outside); return; }
+      if (!panel.hidden && !ms.contains(e.target)) open(false);
+    };
+    document.addEventListener('click', outside);
+    sync();
+  }
   if (editing) document.querySelector(`[data-edit-player="${editing}"] [name=firstName]`)?.focus();
   $('#invite-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();

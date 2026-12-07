@@ -1019,6 +1019,45 @@ p { margin: 0 0 .8em; }
 .player-form.add { margin-top: .9rem; }
 .player-form .input { min-height: 44px; }
 .pf-actions { display: flex; gap: .4rem; }
+
+/* Team stats: multi-select pool filter */
+.players-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.players-head .card-title { margin: 0; }
+.ms { position: relative; }
+.ms-btn { display: inline-flex; align-items: center; gap: .45rem; min-height: 40px; max-width: min(340px, 80vw); padding: .4rem .75rem .4rem .85rem; border: 1.5px solid var(--line-2); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: .88rem; transition: border-color .15s, box-shadow .15s; }
+.ms-btn:hover { border-color: var(--ink-2); }
+.ms-btn:focus-visible { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 30%, transparent); }
+.ms-pre { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.ms-label { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ms-caret { flex: none; width: .45rem; height: .45rem; margin-left: .15rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-25%) rotate(45deg); transition: transform .15s; }
+.ms-btn[aria-expanded=true] .ms-caret { transform: translateY(20%) rotate(225deg); }
+.ms.is-filtered .ms-btn { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, var(--surface)); }
+.ms.is-loading .ms-caret { width: .8rem; height: .8rem; border: 2px solid var(--line-2); border-top-color: var(--ink-2); border-radius: 50%; transform: none; animation: spin .7s linear infinite; }
+.ms-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: min(340px, calc(100vw - 2rem)); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); padding: .35rem; animation: ms-in .14s ease-out; }
+.ms-panel[hidden] { display: none; }
+@keyframes ms-in { from { opacity: 0; transform: translateY(-4px); } }
+.ms-list { max-height: 280px; overflow-y: auto; overscroll-behavior: contain; }
+.ms-opt { position: relative; display: flex; align-items: center; gap: .65rem; padding: .55rem .6rem; border-radius: 10px; cursor: pointer; user-select: none; }
+.ms-opt:hover { background: var(--surface-2); }
+.ms-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.ms-box { flex: none; position: relative; width: 20px; height: 20px; border: 2px solid var(--line-2); border-radius: 6px; background: var(--surface); transition: background .12s, border-color .12s; }
+.ms-opt:hover .ms-box { border-color: var(--ink-2); }
+.ms-opt input:checked + .ms-box, .ms-opt input:indeterminate + .ms-box { background: var(--brand); border-color: var(--brand); }
+.ms-opt input:checked + .ms-box::after { content: ''; position: absolute; left: 5px; top: 1px; width: 6px; height: 11px; border: solid var(--brand-ink); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.ms-opt input:indeterminate + .ms-box::after { content: ''; position: absolute; left: 3px; right: 3px; top: 7px; height: 2.5px; border-radius: 2px; background: var(--brand-ink); }
+.ms-opt input:focus-visible + .ms-box { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 30%, transparent); }
+.ms-text { display: grid; min-width: 0; line-height: 1.25; }
+.ms-text b { font-size: .92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-text small { color: var(--muted); font-size: .75rem; text-transform: capitalize; }
+.ms-all { border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; margin-bottom: .25rem; }
+.ms-foot { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .25rem .15rem; margin-top: .25rem; border-top: 1px solid var(--line); }
+.team-totals { display: flex; flex-wrap: wrap; gap: .35rem 1rem; font-size: .9rem; color: var(--ink-2); margin-bottom: .35rem; }
+.team-totals b { font-family: var(--font-head); font-size: 1.05rem; }
+@media (max-width: 600px) {
+  .ms, .ms-btn { width: 100%; max-width: none; }
+  .ms-label { flex: 1; text-align: left; }
+  .ms-panel { left: 0; right: 0; width: auto; }
+}
 @media (max-width: 600px) {
   .player-form { grid-template-columns: 4.2rem minmax(0, 1fr); }
   .player-form [name=lastName] { grid-column: 1 / -1; }
