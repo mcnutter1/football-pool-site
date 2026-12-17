@@ -19,6 +19,18 @@ export function publicRoster(db, tenantId) {
   return listPlayers(db, tenantId).map((p) => ({ id: p.id, label: publicLabel(p) }));
 }
 
+/** Players ranked by squares/entries sold in one pool (competition ranking: 1, 1, 3). */
+export function poolLeaderboard(db, contest) {
+  const table = contest.type === 'squares' ? 'reservations' : 'pickem_entries';
+  const sold = new Map(db.all(`SELECT o.player_id, COUNT(*) n FROM ${table} i JOIN orders o ON o.id = i.order_id
+    WHERE i.contest_id = ? AND i.released_at IS NULL AND o.player_id IS NOT NULL GROUP BY o.player_id`, contest.id).map((r) => [r.player_id, r.n]));
+  const players = listPlayers(db, contest.tenant_id, { includeArchived: true }).filter((p) => !p.archived_at || sold.has(p.id));
+  const rows = players.map((p) => ({ number: p.number, name: `${p.first_name}${p.last_name ? ` ${p.last_name[0].toUpperCase()}.` : ''}`, sold: sold.get(p.id) || 0 }))
+    .sort((a, b) => b.sold - a.sold || numKey(a.number) - numKey(b.number) || a.name.localeCompare(b.name));
+  let rank = 0;
+  return rows.map((r, i) => ({ ...r, rank: i && rows[i - 1].sold === r.sold ? rank : (rank = i + 1) }));
+}
+
 export function normalizePlayer(b) {
   const first = v.str(b.firstName, 'First name', { max: 40, required: true });
   const last = v.str(b.lastName, 'Last name', { max: 40 });

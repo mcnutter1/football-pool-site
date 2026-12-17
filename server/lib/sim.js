@@ -1,10 +1,20 @@
 import crypto from 'node:crypto';
+import { config } from '../config.js';
 import { afterGameChange, updateGame } from './games.js';
 import { audit, bumpRevision, contestGames, getContestById, notifyContest, saveSettings } from './contests.js';
 import { makeReference, nowIso, privacyName, secureShuffle, badRequest } from './util.js';
+import { resolvePlayer } from './players.js';
 
 const SPEEDS = { fast: 1000, normal: 3000, slow: 8000 };
 const rand = () => crypto.randomInt(1_000_000) / 1_000_000;
+const stepMsOf = (sim) => sim?.stepMs || SPEEDS[sim?.speed] || SPEEDS.fast;
+
+/** A whole game is 60 simulated minutes, so "N real minutes" = N seconds per game minute. */
+export function durationToStepMs(minutes) {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m < 0.5 || m > 240) throw badRequest('Game length must be between 0.5 and 240 minutes');
+  return Math.round(m * 1000);
+}
 
 function blank() {
   return { state: 'pre', period: 0, clock: '15:00', detail: 'Scheduled', home_score: 0, away_score: 0, home_lines: '[]', away_lines: '[]' };
@@ -62,7 +72,7 @@ function advance(game) {
       home_score: homeScore, away_score: awayScore,
       home_lines: JSON.stringify(homeLines), away_lines: JSON.stringify(awayLines),
     },
-    sim: { ...sim, minute, running: state !== 'post' && Boolean(sim.running), nextAt: Date.now() + (SPEEDS[sim.speed] || SPEEDS.fast) },
+    sim: { ...sim, minute, running: state !== 'post' && Boolean(sim.running), nextAt: Date.now() + stepMsOf(sim) },
   };
 }
 
@@ -71,7 +81,8 @@ function writeSim(db, game, fields, sim) {
 }
 
 function assertDemo(contest) {
-  if (!contest.is_demo) throw badRequest('Simulation is only available in demo contests. Create a demo copy first.');
+  // In the isolated sandbox instance every pool can be simulated and filled.
+  if (!contest.is_demo && !config.sandbox.enabled) throw badRequest('Simulation is only available in demo contests. Create a demo copy first.');
 }
 
 export function simAction(db, contest, body, actor) {
@@ -85,13 +96,19 @@ export function simAction(db, contest, body, actor) {
   for (const g of target) {
     const sim = g.sim || {};
     if (action === 'start') {
+      const pace = body.durationMin != null ? { speed: 'custom', stepMs: durationToStepMs(body.durationMin) }
+        : SPEEDS[body.speed] ? { speed: body.speed, stepMs: undefined } : {};
       writeSim(db, g, g.state === 'pre' ? { state: 'in', period: 1, clock: '15:00', detail: '15:00 - 1st', home_lines: '[0]', away_lines: '[0]' } : {},
-        { ...sim, running: true, speed: SPEEDS[body.speed] ? body.speed : sim.speed || 'fast', nextAt: Date.now() + 500 });
+        { speed: 'fast', ...sim, ...pace, running: true, nextAt: Date.now() + 500 });
+    } else if (action === 'speed') {
+      const stepMs = durationToStepMs(body.durationMin);
+      writeSim(db, g, {}, { ...sim, speed: 'custom', stepMs, nextAt: Date.now() + stepMs });
     } else if (action === 'pause') {
       writeSim(db, g, {}, { ...sim, running: false });
     } else if (action === 'step') {
       if (g.state === 'post') continue;
-      const n = Math.min(60, Math.max(1, Number(body.minutes) || 1));
+      // 80 covers regulation + overtime, so 'finish' always ends the game even when tied at 60.
+      const n = Math.min(80, Math.max(1, Number(body.minutes) || 1));
       let cur = g.state === 'pre' ? { ...g, state: 'in', period: 1, homeLines: [0], awayLines: [0] } : g;
       let out;
       for (let i = 0; i < n; i++) {
@@ -124,7 +141,7 @@ export function simAction(db, contest, body, actor) {
         [`${side === 'home' ? 'away' : 'home'}_lines`]: JSON.stringify(other),
       }, sim);
     } else if (action === 'reset') {
-      writeSim(db, g, blank(), { minute: 0, running: false, speed: sim.speed || 'fast' });
+      writeSim(db, g, blank(), { minute: 0, running: false, speed: sim.speed || 'fast', stepMs: sim.stepMs });
     } else {
       throw badRequest('Unknown simulator action');
     }
@@ -150,8 +167,15 @@ export function startSimTicker(db) {
       const g = contestGames(db, r.contest_id).find((x) => x.id === r.id);
       if (!g?.sim?.running || (g.sim.nextAt && g.sim.nextAt > now)) continue;
       if (g.state === 'post') { writeSim(db, g, {}, { ...g.sim, running: false }); continue; }
-      const base = g.state === 'pre' ? { ...g, state: 'in', period: 1, homeLines: [0], awayLines: [0] } : g;
-      const out = advance(base);
+      // Short game lengths need more than one simulated minute per 1s tick.
+      const steps = Math.min(10, 1 + Math.floor((now - (g.sim.nextAt || now)) / stepMsOf(g.sim)));
+      let cur = g.state === 'pre' ? { ...g, state: 'in', period: 1, homeLines: [0], awayLines: [0] } : g;
+      let out;
+      for (let i = 0; i < steps; i++) {
+        out = advance(cur);
+        cur = { ...cur, state: out.fields.state, period: out.fields.period, homeScore: out.fields.home_score, awayScore: out.fields.away_score, homeLines: JSON.parse(out.fields.home_lines), awayLines: JSON.parse(out.fields.away_lines), sim: out.sim };
+        if (out.fields.state === 'post') break;
+      }
       writeSim(db, g, out.fields, out.sim);
       touched.add(r.contest_id);
     }
@@ -191,11 +215,46 @@ function autoLoop(db, now) {
 const FIRST = ['Mike', 'Sarah', 'Chris', 'Jess', 'Dave', 'Amy', 'Tony', 'Lisa', 'Matt', 'Kim', 'Joe', 'Erin', 'Rob', 'Nicole', 'Steve', 'Dana', 'Kevin', 'Megan', 'Brian', 'Laura', 'Pat', 'Gina', 'Nick', 'Tara'];
 const LAST = ['Smith', 'Rossi', 'Kowalski', 'Nguyen', 'Garcia', 'Miller', 'Brown', 'Murphy', 'Patel', 'Wilson', 'Lopez', 'Clark', 'Walsh', 'Bauer', 'Reyes', 'Fischer'];
 const pick = (a) => a[crypto.randomInt(a.length)];
+// A fixed cast so the same families show up across sandbox pools, like real repeat contributors.
+const PEOPLE = FIRST.flatMap((f, i) => LAST.filter((_, j) => (i + j) % 4 === 0).map((l) => `${f} ${l}`));
+const hashOf = (s) => [...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 9973, 7);
 
-/** Fill a demo contest with fake participants. */
-export function fillDemo(db, contest, actor, pct = 85) {
+function buyer(db, contest) {
+  if (!config.sandbox.enabled) {
+    const full = `${pick(FIRST)} ${pick(LAST)}`;
+    return { full, phone: '(555) 555-0100', email: '', player: { player_id: null, player_name: pick(LAST), player_number: '' }, source: 'demo' };
+  }
+  const full = pick(PEOPLE);
+  const h = hashOf(full);
+  const roster = db.all('SELECT id FROM players WHERE tenant_id = ? AND archived_at IS NULL', contest.tenant_id);
+  return {
+    full,
+    // 555-0100..0199 is reserved for fiction in every area code, so vary the area code to keep people distinct.
+    phone: `(${200 + (h % 700)}) 555-01${String(h % 100).padStart(2, '0')}`,
+    email: h % 4 ? `${full.toLowerCase().replace(/\s+/g, '.')}@example.com` : '',
+    player: roster.length ? resolvePlayer(db, contest.tenant_id, pick(roster).id) : { player_id: null, player_name: '', player_number: '' },
+    source: 'public',
+  };
+}
+
+function insertOrder(db, contest, b, method, cents) {
+  return db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, email, player_id, player_name, player_number, display_name, payment_method, amount_cents, source)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, contest.id, makeReference(b.source === 'demo' ? 'D' : ''), b.full, b.phone, b.email, b.player.player_id, b.player.player_name,
+  b.player.player_number, privacyName(b.full), method, cents, b.source);
+}
+
+/** Sandbox entrants get the same activity-log trail real entries do, so timelines and contributor history fill in. */
+function trail(db, contest, orderId, b, details) {
+  if (!config.sandbox.enabled) return;
+  audit(db, { tenantId: contest.tenant_id, contestId: contest.id, actor: 'public', action: contest.type === 'squares' ? 'reservation_created' : 'entry_created',
+    target: `order:${orderId}`, details: { name: b.full, player: b.player.player_name, ...details } });
+}
+
+/** Fill a demo contest with fake participants. `entries` overrides the pick'em entry count. */
+export function fillDemo(db, contest, actor, pct = 85, { paidPct = 70, entries = null } = {}) {
   assertDemo(contest);
   const s = contest.settings;
+  const isPaid = () => rand() * 100 < paidPct;
   db.tx(() => {
     if (contest.type === 'squares') {
       const total = s.grid * s.grid;
@@ -205,26 +264,31 @@ export function fillDemo(db, contest, actor, pct = 85) {
       let i = 0;
       while (i < Math.min(target, free.length)) {
         const n = Math.min(1 + crypto.randomInt(4), target - i);
-        const full = `${pick(FIRST)} ${pick(LAST)}`;
+        const b = buyer(db, contest);
         const method = pick(s.payment.methods);
-        const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, player_name, display_name, payment_method, amount_cents, source)
-          VALUES (?,?,?,?,?,?,?,?, 'demo')`, contest.id, makeReference('D'), full, '(555) 555-0100', pick(LAST), privacyName(full), method, s.price_cents * n);
-        const paid = rand() < 0.7;
+        const ord = insertOrder(db, contest, b, method, s.price_cents * n);
+        const paid = isPaid();
+        const squares = [];
         for (let k = 0; k < n && i < free.length; k++, i++) {
+          squares.push(free[i]);
           db.run(`INSERT INTO reservations(contest_id, order_id, square_idx, amount_cents, payment_status, paid_at) VALUES (?,?,?,?,?,?)`,
             contest.id, ord.id, free[i], s.price_cents, paid ? 'paid' : 'unpaid', paid ? nowIso() : null);
         }
+        trail(db, contest, ord.id, b, { squares, amountCents: s.price_cents * squares.length, method });
       }
     } else {
       const games = contestGames(db, contest.id);
-      const count = Math.max(4, Math.round(pct / 5));
+      const count = entries ?? Math.max(4, Math.round(pct / 5));
       for (let i = 0; i < count; i++) {
-        const full = `${pick(FIRST)} ${pick(LAST)}`;
-        const ord = db.run(`INSERT INTO orders(contest_id, reference, full_name, phone, player_name, display_name, payment_method, amount_cents, source)
-          VALUES (?,?,?,?,?,?,?,?, 'demo')`, contest.id, makeReference('D'), full, '(555) 555-0100', pick(LAST), privacyName(full), pick(s.payment.methods), s.price_cents);
-        const paid = rand() < 0.7;
+        const b = buyer(db, contest);
+        const full = b.full;
+        const method = pick(s.payment.methods);
+        const ord = insertOrder(db, contest, b, method, s.price_cents);
+        const paid = isPaid();
+        const entryName = `${full.split(' ')[0]}'s Picks`;
         const e = db.run(`INSERT INTO pickem_entries(contest_id, order_id, entry_name, tiebreaker, amount_cents, payment_status, paid_at) VALUES (?,?,?,?,?,?,?)`,
-          contest.id, ord.id, `${full.split(' ')[0]}'s Picks`, 30 + crypto.randomInt(30), s.price_cents, paid ? 'paid' : 'unpaid', paid ? nowIso() : null);
+          contest.id, ord.id, entryName, 30 + crypto.randomInt(30), s.price_cents, paid ? 'paid' : 'unpaid', paid ? nowIso() : null);
+        trail(db, contest, ord.id, b, { entryName, amountCents: s.price_cents, method });
         const conf = secureShuffle(games.map((_, k) => k + 1));
         games.forEach((g, k) => db.run('INSERT INTO pickem_picks(entry_id, game_id, pick, confidence) VALUES (?,?,?,?)',
           e.id, g.id, rand() < 0.5 ? 'home' : 'away', s.scoring === 'confidence' ? conf[k] : null));

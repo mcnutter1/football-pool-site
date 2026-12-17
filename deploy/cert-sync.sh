@@ -3,10 +3,13 @@
 # The app drops a file named <slug> in cert-requests/; this runs as root via teampoolhub-certs.path.
 # If a wildcard cert for the apex exists, per-host certs are skipped (the wildcard already covers them).
 #   --retry   re-queue failed requests older than an hour (run by teampoolhub-certs-retry.timer)
+# The sandbox reuses this script with DOMAIN/DATA/PROXY_INC/CONF_PREFIX/LOCK/CERT_DAILY_CAP set by its units.
 set -uo pipefail
 
 DOMAIN="${DOMAIN:-teampoolhub.com}"
-DATA=/var/lib/teampoolhub
+DATA="${DATA:-/var/lib/teampoolhub}"
+PROXY_INC="${PROXY_INC:-/etc/apache2/teampoolhub-proxy.inc}"
+CONF_PREFIX="${CONF_PREFIX:-tph-}"
 REQ=$DATA/cert-requests
 READY=$DATA/cert-ready
 FAILED=$DATA/cert-failed
@@ -14,7 +17,7 @@ WEBROOT=/var/www/letsencrypt
 APEX_CERT=/etc/letsencrypt/live/$DOMAIN/fullchain.pem
 DAILY_CAP="${CERT_DAILY_CAP:-25}"   # stays well under Let's Encrypt's 50 certs/week/domain
 LEDGER=$DATA/cert-issued.log
-LOCK=/run/teampoolhub-cert-sync.lock
+LOCK="${LOCK:-/run/teampoolhub-cert-sync.lock}"
 
 exec 9>"$LOCK"
 flock -n 9 || exit 0
@@ -36,7 +39,7 @@ for f in "$REQ"/*; do
   slug=$(basename "$f")
   if [[ ! $slug =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]]; then rm -f "$f"; continue; fi
   host="$slug.$DOMAIN"
-  conf=/etc/apache2/sites-available/tph-$slug.conf
+  conf=/etc/apache2/sites-available/$CONF_PREFIX$slug.conf
 
   if [[ $wildcard == 1 ]]; then mark_ready "$slug"; continue; fi
 
@@ -74,11 +77,11 @@ for f in "$REQ"/*; do
     SSLCertificateFile /etc/letsencrypt/live/$host/fullchain.pem
     SSLCertificateKeyFile /etc/letsencrypt/live/$host/privkey.pem
     Include /etc/letsencrypt/options-ssl-apache.conf
-    Include /etc/apache2/teampoolhub-proxy.inc
+    Include $PROXY_INC
 </VirtualHost>
 </IfModule>
 EOF
-    a2ensite -q "tph-$slug" >/dev/null
+    a2ensite -q "$CONF_PREFIX$slug" >/dev/null
     changed=1
   fi
   mark_ready "$slug"

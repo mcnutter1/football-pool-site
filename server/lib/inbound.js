@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import { apexUrl, config } from '../config.js';
 import { sendMail } from './mailer.js';
+import { handleSesEvent } from './emailtrack.js';
 import { nowIso } from './util.js';
 
 const SNS_HOST = /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/;
@@ -68,6 +69,7 @@ export async function handleSnsPost(db, raw) {
   if (msg.Type !== 'Notification') return 200;
   let ses;
   try { ses = JSON.parse(msg.Message); } catch { return 400; }
+  if (handleSesEvent(db, ses)) return 200;
   if (ses.notificationType !== 'Received') return 200;
   await storeInbound(db, ses);
   return 200;

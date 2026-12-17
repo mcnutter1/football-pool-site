@@ -10,17 +10,22 @@ import { clearDemo, fillDemo, simAction } from '../lib/sim.js';
 import { BODY_FONTS, brandingOf, HEADING_FONTS, normalizeBranding, PRESETS } from '../lib/tenants.js';
 import { imageUpload, saveImage } from '../lib/uploads.js';
 import {
-  badRequest, conflict, csvCell, forbidden, makeReference, notFound, nowIso, privacyName, slugify, v, RESERVED_SLUGS,
+  badRequest, conflict, csvCell, forbidden, HttpError, makeReference, notFound, nowIso, privacyName, slugify, v, RESERVED_SLUGS,
 } from '../lib/util.js';
 import { isUniqueViolation } from '../db.js';
 import { getPlayer, listPlayers, normalizePlayer, propagatePlayer, resolvePlayer } from '../lib/players.js';
 import { scoringAudit, verifyContest } from '../lib/verify.js';
 import { drawDigits } from '../lib/squares.js';
-import { contributorsFor } from '../lib/contributors.js';
+import { contributorHistory, contributorsFor } from '../lib/contributors.js';
+import { emailSummary, reminderEmail } from '../lib/emailtrack.js';
 import { feedHealth } from '../lib/espn.js';
 import { buildBoard } from './public.js';
 import { sendInvite } from './auth.js';
-import { sendMail } from '../lib/mailer.js';
+import { sendMail, toHtml } from '../lib/mailer.js';
+import { buildReminder, formatDeadline, REMINDER_KINDS } from '../lib/notices.js';
+import { queueNotice } from '../lib/noticequeue.js';
+import { PAYOUT_METHODS, payoutTodos, payoutView, requestChoice, resetPayout, settlePayout } from '../lib/payouts.js';
+import { contestSummary } from '../lib/summary.js';
 
 const actorOf = (req) => req.user.email;
 const upload = (req, res) => new Promise((resolve, reject) => imageUpload(req, res, (err) => (err ? reject(badRequest(err.code === 'LIMIT_FILE_SIZE' ? 'Image must be under 3 MB' : 'Upload failed')) : resolve())));
@@ -374,12 +379,17 @@ export function adminRoutes(db) {
 
   r.get('/t/:t/c/:id', member, (req, res) => {
     const c = loadContest(req);
-    const results = db.all('SELECT period_key, label, data, amount_cents, winner_name, winner_order_id, paid_out_at FROM results WHERE contest_id = ? ORDER BY id', c.id);
+    const results = db.all(`SELECT r.*, o.email winner_email, o.phone winner_phone, o.full_name winner_full_name FROM results r
+      LEFT JOIN orders o ON o.id = r.winner_order_id WHERE r.contest_id = ? ORDER BY r.id`, c.id);
     res.json({
       contest: adminContest(db, req.tenant, c),
       games: contestGames(db, c.id),
       board: buildBoard(db, req.tenant, c, { admin: true }),
-      results: results.map((x) => ({ ...x, data: JSON.parse(x.data) })),
+      results: results.map((x) => ({
+        period_key: x.period_key, label: x.label, data: JSON.parse(x.data), amount_cents: x.amount_cents, winner_name: x.winner_name, winner_order_id: x.winner_order_id,
+        paid_out_at: x.paid_out_at, verify_status: x.verify_status, winner: { name: x.winner_full_name, email: x.winner_email || '', phone: x.winner_phone || '' }, payout: payoutView(x),
+      })),
+      payoutMethods: PAYOUT_METHODS,
       periods: SQUARE_PERIODS,
     });
   });
@@ -514,7 +524,7 @@ export function adminRoutes(db) {
 
   // Dashboard to-do: every order across the team's pools with entries still awaiting payment.
   r.get('/t/:t/unpaid', member, (req, res) => {
-    const rows = db.all(`SELECT o.id, o.contest_id, o.reference, o.full_name, o.phone, o.payment_method, o.created_at, c.title, c.slug, c.type,
+    const rows = db.all(`SELECT o.id, o.contest_id, o.reference, o.full_name, o.phone, o.email, o.payment_method, o.created_at, o.reminded_at, o.reminder_count, o.reminder_kind, c.title, c.slug, c.type,
         COALESCE(r.n, 0) + COALESCE(p.n, 0) AS items, COALESCE(r.cents, 0) + COALESCE(p.cents, 0) AS due_cents, r.squares
       FROM orders o JOIN contests c ON c.id = o.contest_id
       LEFT JOIN (SELECT order_id, COUNT(*) n, SUM(amount_cents) cents, GROUP_CONCAT(square_idx + 1, ', ') squares FROM (SELECT * FROM reservations WHERE payment_status = 'unpaid' AND released_at IS NULL ORDER BY square_idx) GROUP BY order_id) r ON r.order_id = o.id
@@ -522,6 +532,37 @@ export function adminRoutes(db) {
       WHERE c.tenant_id = ? AND c.status != 'archived' AND c.is_demo = 0 AND (r.n > 0 OR p.n > 0)
       ORDER BY o.created_at ASC LIMIT 200`, req.tenant.id);
     res.json({ orders: rows.map((r) => ({ ...r })) });
+  });
+
+  // Email the entrant a branded reminder to pay for their still-unpaid squares/entries.
+  r.post('/t/:t/c/:id/orders/:oid/remind', member, async (req, res) => {
+    const c = loadContest(req);
+    const o = db.get('SELECT * FROM orders WHERE id = ? AND contest_id = ?', Number(req.params.oid), c.id);
+    if (!o) throw notFound('Entry not found');
+    if (!o.email) throw badRequest('This entry has no email address — add one with Edit first');
+    const items = db.all(`SELECT * FROM ${itemTable(c)} WHERE order_id = ? AND released_at IS NULL AND payment_status = 'unpaid' ORDER BY id`, o.id);
+    if (!items.length) throw conflict('Everything on this entry is already paid');
+    const b = req.body || {};
+    const kind = v.oneOf(b.kind || 'standard', 'Reminder type', REMINDER_KINDS);
+    let releaseAt = null;
+    if (kind === 'final' && b.releaseAt) {
+      releaseAt = v.date(b.releaseAt, 'Release date');
+      const t = new Date(releaseAt).getTime();
+      if (t < Date.now() || t > Date.now() + 30 * 864e5) throw badRequest('Choose a release date within the next 30 days');
+    }
+    const tz = typeof b.tz === 'string' && b.tz.length <= 64 ? b.tz : null;
+    const mail = buildReminder({ tenant: req.tenant, contest: c, order: o, items, kind, releaseLabel: releaseAt ? formatDeadline(releaseAt, tz) : null });
+    if (b.preview) return res.json({ to: o.email, subject: mail.subject, html: mail.html });
+    if (o.reminded_at && Date.now() - new Date(o.reminded_at).getTime() < 2 * 60_000) throw conflict('A reminder was just sent to this person — wait a couple of minutes before sending another');
+    const out = await sendMail(db, { to: o.email, subject: mail.subject, text: mail.text, html: mail.html, replyTo: req.user.email, sentBy: req.user.email,
+      tenantId: req.tenant.id, contestId: c.id, orderId: o.id, kind: kind === 'final' ? 'reminder_final' : 'reminder', track: true });
+    if (out.error) throw new HttpError(502, `The email could not be sent: ${out.error}`);
+    db.tx(() => {
+      db.run('UPDATE orders SET reminder_count = reminder_count + 1, reminded_at = ?, reminder_kind = ? WHERE id = ?', nowIso(), kind, o.id);
+      audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'payment_reminder', target: `order:${o.id}`,
+        details: { kind, to: o.email, name: o.full_name, items: mail.labels, amountCents: mail.dueCents, releaseAt, emailId: out.id }, ip: req.ip });
+    });
+    res.json({ ok: true, sent: out.sent, logged: !config.ses.enabled });
   });
 
   r.post('/t/:t/c/:id/payment', member, (req, res) => {
@@ -534,6 +575,7 @@ export function adminRoutes(db) {
     if (!valid.length) throw notFound('No active entries to update');
     const { n, rev } = db.tx(() => {
       const subject = describeTarget(db, c, `${table}:${valid.join(',')}`);
+      queueNotice(db, { contest: c, rows: valid.map((id) => db.get(`SELECT * FROM ${table} WHERE id = ?`, id)).filter((x) => x.payment_status !== status), actor: actorOf(req) });
       const changed = setPayment(db, table, valid, status);
       audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: `marked_${status}`, target: `${table}:${valid.join(',')}`, details: { subject, changed }, ip: req.ip });
       return { n: changed, rev: bumpRevision(db, c.id) };
@@ -555,6 +597,7 @@ export function adminRoutes(db) {
     const reason = v.str(req.body?.reason, 'Reason', { max: 200 });
     const rev = db.tx(() => {
       const subject = describeTarget(db, c, `${table}:${rows.map((x) => x.id).join(',')}`);
+      queueNotice(db, { contest: c, rows, actor: actorOf(req), reason });
       for (const x of rows) db.run(`UPDATE ${table} SET released_at = ?, release_reason = ? WHERE id = ? AND released_at IS NULL`, nowIso(), reason || null, x.id);
       audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: 'released', target: `${table}:${rows.map((x) => x.id).join(',')}`,
         details: { reason, subject, items: rows.map((x) => ({ id: x.id, square: x.square_idx, paid: x.payment_status === 'paid' })) }, ip: req.ip });
@@ -680,13 +723,28 @@ export function adminRoutes(db) {
   r.post('/t/:t/c/:id/results/:key/paid-out', member, (req, res) => {
     const c = loadContest(req);
     const paid = Boolean(req.body?.paid);
-    const n = db.run('UPDATE results SET paid_out_at = ? WHERE contest_id = ? AND period_key = ?', paid ? nowIso() : null, c.id, String(req.params.key)).changes;
+    const n = db.run(`UPDATE results SET paid_out_at = ?, payout_status = ?, payout_order_id = CASE WHEN ? THEN winner_order_id ELSE payout_order_id END
+      WHERE contest_id = ? AND period_key = ?`, paid ? nowIso() : null, paid ? 'paid' : null, paid ? 1 : 0, c.id, String(req.params.key)).changes;
     if (!n) throw notFound('Result not found');
     const result = db.get('SELECT label, winner_name, amount_cents FROM results WHERE contest_id = ? AND period_key = ?', c.id, String(req.params.key));
     audit(db, { tenantId: req.tenant.id, contestId: c.id, actor: actorOf(req), action: paid ? 'payout_marked_paid' : 'payout_marked_unpaid', target: req.params.key,
       details: { period: result.label, winner: result.winner_name, amountCents: result.amount_cents }, ip: req.ip });
     res.json({ ok: true });
   });
+
+  // Prize payout workflow: ask the winner (request), settle as paid/donated, or start over (reset).
+  r.post('/t/:t/c/:id/results/:key/payout', member, async (req, res) => {
+    const c = loadContest(req);
+    const b = req.body || {};
+    const action = v.oneOf(b.action, 'Action', ['request', 'paid', 'donated', 'reset']);
+    if (action === 'request') return res.json(await requestChoice(db, c, req.params.key, b, actorOf(req)));
+    if (action === 'reset') { resetPayout(db, c, req.params.key, actorOf(req)); return res.json({ ok: true }); }
+    res.json(await settlePayout(db, c, req.params.key, { ...b, action }, actorOf(req)));
+  });
+
+  r.get('/t/:t/payouts', member, (req, res) => res.json({ payouts: payoutTodos(db, req.tenant.id) }));
+
+  r.get('/t/:t/c/:id/summary', member, (req, res) => res.json(contestSummary(db, loadContest(req))));
 
   // ---------- Scoring audit / verification ----------
   r.get('/t/:t/c/:id/scoring-audit', member, (req, res) => {
@@ -769,12 +827,73 @@ export function adminRoutes(db) {
     const c = loadContest(req);
     const log = db.all('SELECT id, actor, action, target, details, ip, created_at FROM audit_log WHERE contest_id = ? ORDER BY id DESC LIMIT 500', c.id);
     const snapshot = (d) => { try { return JSON.parse(d)?.subject || null; } catch { return null; } };
-    res.json({
-      log: log.map((a) => {
-        const orderId = /^order:(\d+)$/.exec(a.target || '')?.[1];
-        return { ...a, subject: snapshot(a.details) || describeTarget(db, c, a.target), orderId: orderId ? Number(orderId) : null };
-      }),
+    const emails = db.all(`SELECT e.*, o.full_name FROM email_outbox e LEFT JOIN orders o ON o.id = e.order_id
+      WHERE e.contest_id = ? AND e.tenant_id = ? ORDER BY e.id DESC LIMIT 300`, c.id, req.tenant.id).map((e) => ({ ...emailSummary(e), name: e.full_name || null }));
+    const used = new Set();
+    const out = log.map((a) => {
+      const orderId = /^order:(\d+)$/.exec(a.target || '')?.[1];
+      const mail = a.action === 'payment_reminder' ? reminderEmail(a, Number(orderId), emails, used) : null;
+      return { ...a, subject: snapshot(a.details) || describeTarget(db, c, a.target), orderId: orderId ? Number(orderId) : null, mail };
     });
+    res.json({ log: out, emails: emails.filter((e) => !used.has(e.id)) });
+  });
+
+  r.get('/t/:t/emails/:eid', member, (req, res) => {
+    const e = db.get('SELECT * FROM email_outbox WHERE id = ? AND tenant_id = ?', Number(req.params.eid), req.tenant.id);
+    if (!e) throw notFound('Email not found');
+    const order = e.order_id ? db.get('SELECT id, full_name, reference, contest_id FROM orders WHERE id = ?', e.order_id) : null;
+    const contest = e.contest_id ? db.get('SELECT id, title FROM contests WHERE id = ? AND tenant_id = ?', e.contest_id, req.tenant.id) : null;
+    const events = db.all('SELECT type, source, machine, reason, ip, user_agent, url, detail, created_at FROM email_events WHERE outbox_id = ? ORDER BY id', e.id)
+      .map((x) => ({ ...x, machine: Boolean(x.machine), detail: x.detail ? JSON.parse(x.detail) : null }));
+    // Emails sent before copies were stored: rebuild the HTML the same way it was generated.
+    let html = e.body_html;
+    let rebuilt = false;
+    if (!html) {
+      rebuilt = true;
+      const full = order && String(e.kind || '').startsWith('reminder') ? db.get('SELECT * FROM orders WHERE id = ?', order.id) : null;
+      const a = full ? db.all("SELECT details, created_at FROM audit_log WHERE action = 'payment_reminder' AND target = ?", `order:${full.id}`)
+        .find((x) => Math.abs(new Date(x.created_at) - new Date(e.created_at)) < 60_000) : null;
+      const c = a ? getContestById(db, full.contest_id) : null;
+      if (c) {
+        const d = JSON.parse(a.details || '{}');
+        const labels = Array.isArray(d.items) ? d.items : [];
+        const each = labels.length ? Math.round((d.amountCents || 0) / labels.length) : 0;
+        const items = labels.map((l) => (c.type === 'squares' ? { square_idx: Number(String(l).replace('#', '')) - 1, amount_cents: each } : { entry_name: l, amount_cents: each }));
+        html = buildReminder({ tenant: req.tenant, contest: c, order: full, items, kind: d.kind || 'standard', releaseLabel: d.releaseAt ? formatDeadline(d.releaseAt) : null }).html;
+      } else {
+        html = toHtml(e.body_text, { heading: ['receipt', 'admin_alert'].includes(e.kind) ? req.tenant.name : 'TeamPoolHub' });
+      }
+    }
+    res.json({
+      email: {
+        ...emailSummary(e), from: e.from_email || config.ses.from, replyTo: e.reply_to, text: e.body_text, html, rebuilt, error: e.error,
+        messageId: e.message_id, tracked: Boolean(e.token), links: e.links ? JSON.parse(e.links) : [],
+      },
+      order: order ? { id: order.id, name: order.full_name, reference: order.reference } : null,
+      contest,
+      events,
+    });
+  });
+
+  // Owners only: fix a contributor's email on every entry they've made (e.g. a typo, or adding one for prize emails).
+  r.patch('/t/:t/contributors/:oid', owner, (req, res) => {
+    const p = contributorsFor(db, req.tenant.id).find((x) => x.orders.some((o) => o.id === Number(req.params.oid)));
+    if (!p) throw notFound('Contributor not found');
+    const email = v.email(req.body?.email, 'Email', false);
+    const ids = p.orders.map((o) => o.id);
+    db.tx(() => {
+      db.run(`UPDATE orders SET email = ? WHERE id IN (${ids.map(() => '?').join(',')})`, email, ...ids);
+      audit(db, { tenantId: req.tenant.id, contestId: p.orders[0].contestId, actor: actorOf(req), action: 'contributor_email_changed', target: `order:${p.orders[0].id}`,
+        details: { name: p.name, from: p.email || '', to: email, entries: ids.length }, ip: req.ip });
+    });
+    res.json({ ok: true, email, updated: ids.length });
+  });
+
+  // Owners only: one contributor's full history — entries, payments, emails (with delivery status) and other interactions.
+  r.get('/t/:t/contributors/:oid/history', owner, (req, res) => {
+    const p = contributorsFor(db, req.tenant.id).find((x) => x.orders.some((o) => o.id === Number(req.params.oid)));
+    if (!p) throw notFound('Contributor not found');
+    res.json(contributorHistory(db, req.tenant.id, p));
   });
 
   // Owners only: everyone who has entered any of this team's pools, for future outreach.

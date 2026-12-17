@@ -8,10 +8,12 @@ import {
 import { isBusy, isUniqueViolation } from '../db.js';
 import { subscribe } from '../lib/events.js';
 import { sendMail } from '../lib/mailer.js';
+import { buildReceipt } from '../lib/notices.js';
 import { pickemBoard } from '../lib/pickem.js';
+import { publicPayout, submitChoice } from '../lib/payouts.js';
 import { squaresBoard } from '../lib/squares.js';
 import { publicTenant } from '../lib/tenants.js';
-import { publicRoster, resolvePlayer } from '../lib/players.js';
+import { poolLeaderboard, publicRoster, resolvePlayer } from '../lib/players.js';
 import { DEFAULT_PREFS, normalizeSubscription, saveSubscription, sendTest, vapidKeys } from '../lib/push.js';
 import { conflict, badRequest, notFound, makeReference, money, privacyName, v, HttpError, nowIso } from '../lib/util.js';
 
@@ -45,6 +47,7 @@ export function publicContest(contest, tenant) {
     showNames: s.show_names,
     showPaid: s.show_paid,
     showPlayer: s.show_player,
+    showLeaderboard: s.show_leaderboard,
     collect: s.collect,
     privacyNotice: s.privacy_notice,
     payment: {
@@ -134,33 +137,32 @@ function orderPayload(db, contest, order) {
 async function sendReceipt(db, tenant, contest, order) {
   const s = contest.settings;
   const p = orderPayload(db, contest, order);
-  const url = tenantUrl(tenant.slug, `/${contest.slug}`);
   const what = contest.type === 'squares'
     ? `Square${p.squares.length > 1 ? 's' : ''}: ${p.squares.map((x) => `#${x.number}`).join(', ')}`
     : `Entry: ${p.entries.map((e) => e.name).join(', ')}`;
-  const pay = order.payment_method === 'venmo'
-    ? `Pay with Venmo: @${s.payment.venmo_handle}\nMemo: ${p.memo}${s.payment.venmo_last4 ? `\nIf Venmo asks to confirm, the last 4 digits of their phone are ${s.payment.venmo_last4}.` : ''}`
-    : order.payment_method === 'cash' ? `Cash: ${s.payment.cash_instructions || 'Give cash to a team organizer.'}`
-      : `${s.payment.other_label || 'Payment'}: ${s.payment.other_instructions}`;
-  if (order.email) {
-    await sendMail(db, {
-      to: order.email,
-      subject: `Your ${contest.title} reservation — ${order.reference}`,
-      text: `Thanks ${order.full_name}!\n\nReference: ${order.reference}\n${what}\nAmount due: ${money(order.amount_cents)}\n\n${pay}\n\nYour spot is reserved but not yet marked paid. An organizer will confirm once payment is received.\n\nView the board: ${url}`,
-      heading: tenant.name,
-    });
-  }
   // Only people who are still admins of this team receive entry alerts.
   const ids = (s.notify_user_ids || []).map(Number).filter(Number.isInteger);
   const recipients = new Set(ids.length ? db.all(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id
     WHERE m.tenant_id = ? AND u.id IN (${ids.map(() => '?').join(',')})`, tenant.id, ...ids).map((r) => r.email.toLowerCase()) : []);
   if (s.notify_admin_email) recipients.add(s.notify_admin_email.toLowerCase());
+  // Buyers' replies go to the pool's alert recipients, or the team owners if none are set.
+  const replyTo = recipients.size ? [...recipients] : db.all(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id
+    WHERE m.tenant_id = ? AND m.role = 'owner' AND u.disabled_at IS NULL ORDER BY u.id`, tenant.id).map((r) => r.email.toLowerCase());
+  if (order.email) {
+    const items = db.all(`SELECT * FROM ${contest.type === 'squares' ? 'reservations' : 'pickem_entries'} WHERE order_id = ? AND released_at IS NULL ORDER BY id`, order.id);
+    const mail = buildReceipt({ tenant, contest, order, items });
+    await sendMail(db, {
+      to: order.email, subject: mail.subject, text: mail.text, html: mail.html, replyTo: replyTo.slice(0, 5),
+      tenantId: tenant.id, contestId: contest.id, orderId: order.id, kind: 'receipt', track: true,
+    });
+  }
   for (const to of recipients) {
     await sendMail(db, {
       to,
       subject: `New ${contest.title} reservation ${order.reference}`,
       text: `${order.full_name} (${order.phone}) reserved ${what} — ${money(order.amount_cents)} via ${order.payment_method}.\nPlayer: ${order.player_number ? `#${order.player_number} ` : ''}${order.player_name}`,
-      heading: tenant.name,
+      heading: tenant.name, replyTo: order.email || null,
+      tenantId: tenant.id, contestId: contest.id, kind: 'admin_alert',
     });
   }
 }
@@ -170,6 +172,15 @@ export function publicRoutes(db) {
   const skip = () => config.isTest;
   const writeLimiter = rateLimit({ windowMs: 60_000, limit: 20, skip, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts — please wait a minute.' } });
   const claimLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 10, skip, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many lookups — try again later.' } });
+
+  // Winner's private prize link (token in the path; see lib/payouts.js).
+  r.get('/payout/:token', claimLimiter, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(publicPayout(db, req.params.token));
+  });
+  r.post('/payout/:token', writeLimiter, async (req, res) => {
+    res.json(await submitChoice(db, req.params.token, req.body || {}));
+  });
 
   r.get('/t/:t', (req, res) => {
     const { tenant, isAdmin } = loadPublic(db, req);
@@ -195,6 +206,13 @@ export function publicRoutes(db) {
     const { tenant, contest, isAdmin } = loadPublic(db, req);
     res.set('Cache-Control', 'no-store');
     res.json({ ...buildBoard(db, tenant, contest, { deviceId: req.deviceId }), viewerIsAdmin: isAdmin });
+  });
+
+  r.get('/t/:t/c/:c/leaderboard', (req, res) => {
+    const { contest } = loadPublic(db, req);
+    if (!contest.settings.show_leaderboard) throw notFound('The leaderboard is turned off for this pool');
+    res.set('Cache-Control', 'no-store');
+    res.json({ players: poolLeaderboard(db, contest) });
   });
 
   r.get('/t/:t/c/:c/events', (req, res) => {
@@ -362,7 +380,8 @@ export function publicRoutes(db) {
     if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(ref) || last4.length !== 4) throw badRequest('Enter your reference (like ABCD-EFGH) and the last 4 digits of your phone');
     const order = db.get('SELECT * FROM orders WHERE contest_id = ? AND reference = ?', contest.id, ref);
     if (!order || order.phone.replace(/\D/g, '').slice(-4) !== last4) throw notFound('No matching reservation found');
-    db.run('INSERT OR IGNORE INTO order_devices(order_id, device_id) VALUES (?,?)', order.id, req.deviceId);
+    const fresh = db.run('INSERT OR IGNORE INTO order_devices(order_id, device_id) VALUES (?,?)', order.id, req.deviceId).changes;
+    if (fresh) audit(db, { tenantId: contest.tenant_id, contestId: contest.id, actor: 'public', action: 'order_claimed', target: `order:${order.id}`, details: { name: order.full_name, reference: order.reference }, ip: req.ip });
     res.json({ ok: true, order: orderPayload(db, contest, order) });
   });
 

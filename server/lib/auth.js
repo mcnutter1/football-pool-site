@@ -2,8 +2,8 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { config } from '../config.js';
 import { randomToken, sha256, safeEqual, unauthorized, forbidden, notFound, nowIso } from './util.js';
 
-const SESSION_COOKIE = 'tph_sid';
-const DEVICE_COOKIE = 'tph_dev';
+const SESSION_COOKIE = `${config.cookiePrefix}_sid`;
+const DEVICE_COOKIE = `${config.cookiePrefix}_dev`;
 const ARGON_OPTS = { algorithm: 2 /* Argon2id */, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
 export const hashPassword = (pw) => argonHash(pw, ARGON_OPTS);

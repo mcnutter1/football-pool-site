@@ -7,12 +7,16 @@ import { requestAllCerts } from './lib/certs.js';
 import { startVerifier } from './lib/verify.js';
 import { startPushSweeper } from './lib/push.js';
 import { startBackupScheduler } from './lib/backup.js';
+import { startNoticeWorker } from './lib/noticequeue.js';
+import { seedSandbox } from './lib/sandbox.js';
 
 const db = openDb();
+// A fresh sandbox starts with the default sample site so there is always something to test.
+if (config.sandbox.enabled && !db.get('SELECT 1 FROM tenants LIMIT 1')) seedSandbox(db);
 const app = createApp(db);
 
 const server = app.listen(config.port, config.host, () => {
-  console.log(`[teampoolhub] listening on http://${config.host}:${config.port} (${config.env}) base=${config.baseDomain} wildcard=${config.wildcard} ses=${config.ses.enabled}`);
+  console.log(`[teampoolhub] listening on http://${config.host}:${config.port} (${config.env}${config.sandbox.enabled ? ', SANDBOX' : ''}) base=${config.baseDomain} wildcard=${config.wildcard} ses=${config.ses.enabled} data=${config.dataDir}`);
 });
 server.keepAliveTimeout = 65_000;
 
@@ -20,8 +24,10 @@ if (config.enablePoller) startPoller(db);
 if (config.enablePoller) startVerifier(db);
 startSimTicker(db);
 startPushSweeper(db);
-startBackupScheduler(db);
 requestAllCerts(db);
+// Backups belong to the core instance only.
+if (!config.sandbox.enabled) startBackupScheduler(db);
+startNoticeWorker(db);
 
 // Purge expired sessions/tokens hourly.
 setInterval(() => {

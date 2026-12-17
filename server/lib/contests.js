@@ -21,6 +21,8 @@ const common = () => ({
   show_names: true,
   show_paid: false,
   show_player: false,
+  show_leaderboard: false,
+  notify_buyers: true,
   payment: { methods: ['venmo', 'cash'], venmo_handle: '', venmo_last4: '', venmo_qr: null, cash_instructions: '', other_label: '', other_instructions: '' },
   collect: { phone: true, player: true, player_label: "Player's last name", email: 'optional' },
   privacy_notice: DEFAULT_PRIVACY,
@@ -74,6 +76,8 @@ export function normalizeSettings(type, patch = {}, current = defaultSettings(ty
   out.show_names = Boolean(s.show_names);
   out.show_paid = Boolean(s.show_paid);
   out.show_player = Boolean(s.show_player);
+  out.show_leaderboard = Boolean(s.show_leaderboard);
+  out.notify_buyers = s.notify_buyers !== false;
   out.privacy_notice = v.text(s.privacy_notice, 'Privacy notice', 1500) || DEFAULT_PRIVACY;
   out.notify_admin_email = s.notify_admin_email ? v.email(s.notify_admin_email, 'Notification email', false) : '';
   out.notify_user_ids = [...new Set((Array.isArray(s.notify_user_ids) ? s.notify_user_ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);

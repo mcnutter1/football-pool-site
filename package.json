@@ -10,6 +10,9 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch server/index.js",
+    "sandbox": "SANDBOX_MODE=1 node --disable-warning=ExperimentalWarning --env-file-if-exists=.env.sandbox --watch server/index.js",
+    "sandbox:admin": "SANDBOX_MODE=1 node --disable-warning=ExperimentalWarning --env-file-if-exists=.env.sandbox scripts/admin.js",
+    "feedback": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env.feedback scripts/feedback.js",
     "migrate": "node --disable-warning=ExperimentalWarning scripts/migrate.js",
     "seed": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/seed.js",
     "admin": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/admin.js",

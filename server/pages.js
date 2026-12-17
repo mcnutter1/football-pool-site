@@ -18,6 +18,7 @@ export function shell({ title, description = '', branding = PLATFORM_BRANDING, e
 <meta name="google-adsense-account" content="ca-pub-0128079993284476">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
+${config.sandbox.enabled ? '<meta name="robots" content="noindex, nofollow">' : ''}
 <meta name="theme-color" content="${esc(b.dark)}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${esc(title)}">
@@ -39,7 +40,8 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ''}
 <a class="skip-link" href="#main">Skip to content</a>
 <div id="app">${content}</div>
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
-<script type="application/json" id="boot">${safeJson({ ...boot, apex: apexUrl('/'), wildcard: config.wildcard, baseDomain: config.baseDomain, version: v })}</script>
+<script type="application/json" id="boot">${safeJson({ ...boot, apex: apexUrl('/'), wildcard: config.wildcard, baseDomain: config.baseDomain, version: v, ...(config.sandbox.enabled ? { sandbox: true } : {}) })}</script>
+${config.sandbox.enabled ? `<script type="module" src="/static/js/sandbox/widget.js?v=${v}"></script>` : ''}
 ${entry ? `<script type="module" src="/static/js/${entry}.js?v=${v}"></script>` : ''}
 <script type="module" src="/static/js/consent.js?v=${v}"></script>
 </body>
@@ -64,10 +66,17 @@ export function tenantPage(tenant, { base, page, contest = null, sub = null }) {
   if (page === 'admin') {
     return shell({ title: `Admin · ${tenant.name}`, branding: b, entry: 'admin/app', bodyClass: 'tenant admin-page', boot: { page, base, tenant: pt }, content: loading });
   }
+  if (page === 'payout') {
+    return shell({ title: `Your prize · ${tenant.name}`, branding: b, entry: 'payout', bodyClass: 'tenant payout-page', boot: { page, base, tenant: pt }, content: loading });
+  }
   return shell({
     title: `${tenant.name} · Pools`, description: tenant.tagline || `${tenant.name} football pools and fundraisers`, branding: b, entry: 'tenant',
     bodyClass: 'tenant tenant-home', boot: { page: 'home', base, tenant: pt }, ogImage: ogLogo, content: loading, canonical: tenantUrl(tenant.slug, '/'),
   });
+}
+
+export function sandboxPage() {
+  return shell({ title: 'Sandbox console · TeamPoolHub', entry: 'sandbox/console', bodyClass: 'sandbox-console', boot: { page: 'sandbox' }, content: loading });
 }
 
 export function authPage(kind, { tenant = null, base = '' } = {}) {

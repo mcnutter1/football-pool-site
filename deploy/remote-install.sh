@@ -21,6 +21,14 @@ die() { printf '\033[1;31m[deploy]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $(id -u) -eq 0 ]] || die "must run as root"
 [[ -d $SRC ]] || die "release not found at $SRC"
 
+# Ship a release to the sandbox only: prod code, env, Apache and service are left exactly as they are.
+if [[ "${1:-}" == "--sandbox-only" ]]; then
+  [[ -f $ETC/sandbox.env || "${SANDBOX:-0}" == 1 ]] || die "no sandbox provisioned — run with SANDBOX=1 first"
+  SRC="$SRC" DOMAIN="$DOMAIN" bash "$SRC/deploy/sandbox-install.sh"
+  rm -rf "$SRC"
+  exit 0
+fi
+
 SETUP=0
 [[ "${1:-}" == "--setup" ]] && SETUP=1
 [[ -f $ENVF && -f /etc/systemd/system/teampoolhub.service ]] || SETUP=1
@@ -201,6 +209,11 @@ install_app
 if [[ "${SEED:-0}" == 1 ]]; then
   log "seeding Redbirds + demo tenants"
   runuser -u teampoolhub -- bash -c "set -a; . '$ENVF'; set +a; cd '$APP' && node --disable-warning=ExperimentalWarning scripts/seed.js"
+fi
+
+# Sandbox: provisioned on SANDBOX=1, then updated on every deploy. Runs before the core restart so the core picks up SANDBOX_URL.
+if [[ "${SANDBOX:-0}" == 1 || -f $ETC/sandbox.env ]]; then
+  SRC="$SRC" DOMAIN="$DOMAIN" bash "$SRC/deploy/sandbox-install.sh" || log "sandbox step failed — core deploy continues"
 fi
 
 log "restarting service"

@@ -17,6 +17,7 @@ export const SCHEMA = {
     from_email: { type: 'text', env: () => env.SES_FROM_EMAIL, label: 'From address' },
     legal_email: { type: 'text', env: () => env.LEGAL_EMAIL || `privacy@${config.baseDomain}`, label: 'Inbox address' },
     inbound_topic_arns: { type: 'list', env: () => env.SES_INBOUND_TOPIC_ARNS, label: 'Inbound SNS topic ARNs' },
+    configuration_set: { type: 'text', env: () => env.SES_CONFIGURATION_SET, label: 'Configuration set (delivery events)' },
   },
   s3: {
     region: { type: 'text', env: () => env.S3_REGION || env.AWS_REGION, label: 'AWS region' },
@@ -119,6 +120,7 @@ export function save(db, section, body, actor) {
       if (k === 'access_key_id' && !/^[A-Z0-9]{16,128}$/.test(v)) throw badRequest('Access key ID looks wrong — it starts with AKIA…');
       if (k === 'bucket' && v && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v)) throw badRequest('Bucket name looks wrong');
       if (k === 'prefix' && v && !/^[\w\-./]*$/.test(v)) throw badRequest('Prefix may only contain letters, numbers, - _ . /');
+      if (k === 'configuration_set' && v && !/^[A-Za-z0-9_-]{1,64}$/.test(v)) throw badRequest('Configuration set name may only contain letters, numbers, - and _');
       // A pasted subscription ARN (topic ARN + ":<uuid>") is reduced to its topic ARN.
       if (k === 'inbound_topic_arns') v = [...new Set(list(v).map((a) => a.replace(/:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, '')))].join(',');
       if (k === 'inbound_topic_arns' && list(v).some((a) => !/^arn:aws:sns:[a-z0-9-]+:\d{12}:[\w-]+$/.test(a))) throw badRequest('Topic ARN looks wrong — use the topic ARN, e.g. arn:aws:sns:us-east-1:123456789012:my-topic');
@@ -139,6 +141,7 @@ export function applySettings(db) {
   const ses = effective(db, 'ses').values;
   config.ses.region = ses.region;
   config.ses.from = ses.from_email;
+  config.ses.configurationSet = ses.configuration_set || '';
   config.ses.credentials = ses.access_key_id && ses.secret_access_key ? { accessKeyId: ses.access_key_id, secretAccessKey: ses.secret_access_key } : undefined;
   config.legalEmail = ses.legal_email || `privacy@${config.baseDomain}`;
   config.inboundTopicArns = ses.inbound_topic_arns;

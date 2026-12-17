@@ -14,7 +14,8 @@ const state = { board: null, rev: -1, mine: null, tab: 'board', view: null, over
 
 function frame(b) {
   const c = b.contest;
-  const actions = html`<button class="btn btn-sm" data-action="print" aria-label="Print board">🖨 <span>Print</span></button>
+  const actions = html`${c.showLeaderboard ? html`<button class="btn btn-sm head-lb" data-action="open-leaderboard" aria-label="Player leaderboard">🏆 <span>Leaderboard</span></button>` : ''}
+    <button class="btn btn-sm" data-action="print" aria-label="Print board">🖨 <span>Print</span></button>
     ${b.viewerIsAdmin ? html`<a class="btn btn-sm" href="${boot.base}/admin/contests/${c.id}">⚙ <span>Manage</span></a>` : ''}`;
   app.innerHTML = String(html`
     ${c.isDemo ? html`<div class="demo-banner no-print">DEMO POOL — simulated game, not real money</div>` : ''}
@@ -46,7 +47,8 @@ function frame(b) {
       <p>${b.tenant.name} · Powered by <a href="${boot.apex}">TeamPoolHub</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
       <p class="tiny">Live scores update automatically. Organizers are responsible for complying with local fundraising rules.</p>
     </footer>
-    <div class="checkout-bar no-print" id="checkout-bar" aria-live="polite"></div>`);
+    <div class="checkout-bar no-print" id="checkout-bar" aria-live="polite"></div>
+    <div id="print-pages" class="print-pages"></div>`);
 }
 
 function multiScore(b) {
@@ -58,7 +60,7 @@ function multiScore(b) {
       <span class="ms-team right"><b>${g.home.abbr}</b>${teamBadge(g.home)}</span>
       <span class="ms-state print-only-inline">${fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
       <span class="ms-state no-print">${live ? html`<span class="chip chip-live">${gameStateLabel(g)}</span>` : g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : gameStateLabel(g)}</span></div>`;
-  })}<div class="ms-foot">One board for all ${b.games.length} games · ${b.contest.topSide === 'home' ? 'home' : 'away'} team across the top · ${b.contest.topSide === 'home' ? 'away' : 'home'} team down the side</div></div>`;
+  })}</div>`;
 }
 
 function scorebug(b) {
@@ -120,6 +122,7 @@ function render() {
   state.view.update(b);
   renderMine();
   if (state.overlay?.kind === 'info') state.overlay.s.setBody(infoOverlay(b));
+  if (state.overlay?.kind === 'leaderboard') loadLeaderboard();
   const sc2 = $('.board-scroller');
   if (sc2 && sx) [sc2.scrollLeft, sc2.scrollTop] = sx;
   if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
@@ -137,6 +140,44 @@ function infoOverlay(b) {
 
 function mineOverlay() {
   return html`${mineHtml(state.board.contest, state.mine?.orders || null)}${state.view.watchHtml?.() || ''}`;
+}
+
+function leaderboardHtml(players) {
+  const c = state.board.contest;
+  const unit = c.type === 'squares' ? ['square', 'squares'] : ['entry', 'entries'];
+  if (!players.length) return html`<div class="lb-empty"><div class="big">🏆</div><p>No players on the roster yet.</p></div>`;
+  const total = players.reduce((a, p) => a + p.sold, 0);
+  const top = players[0].sold || 1;
+  const sellers = players.filter((p) => p.sold);
+  const rest = players.filter((p) => !p.sold);
+  const medal = (r) => ['🥇', '🥈', '🥉'][r - 1];
+  const row = (p) => html`<li class="lb-row ${p.rank <= 3 && p.sold ? `lb-top lb-r${p.rank}` : ''}">
+    <span class="lb-rank" aria-label="Rank ${p.rank}">${p.sold && medal(p.rank) ? medal(p.rank) : p.rank}</span>
+    <span class="jersey">${p.number || '–'}</span>
+    <span class="lb-main"><b>${p.name}</b><span class="lb-bar" aria-hidden="true"><i style="width:${Math.round((p.sold / top) * 100)}%"></i></span></span>
+    <span class="lb-count"><b>${p.sold}</b><small>${p.sold === 1 ? unit[0] : unit[1]}</small></span></li>`;
+  return html`<p class="lb-sub"><b>${total}</b> ${total === 1 ? unit[0] : unit[1]} sold by <b>${sellers.length}</b> player${sellers.length === 1 ? '' : 's'}</p>
+    ${sellers.length ? html`<ol class="lb-list">${sellers.map(row)}</ol>` : html`<p class="notice small">No ${unit[1]} credited to players yet — be the first!</p>`}
+    ${rest.length ? html`<details class="lb-rest"><summary>Still waiting on a first sale <span class="chip">${rest.length}</span></summary><ol class="lb-list lb-zero">${rest.map(row)}</ol></details>` : ''}`;
+}
+
+async function loadLeaderboard() {
+  const ov = state.overlay;
+  try {
+    const { players } = await api(`${API}/leaderboard`);
+    if (state.overlay !== ov) return;
+    const open = ov.s.el.querySelector('.lb-rest')?.open;
+    ov.s.setBody(leaderboardHtml(players));
+    if (open) ov.s.el.querySelector('.lb-rest').open = true;
+  } catch (err) { if (state.overlay === ov) ov.s.setBody(html`<p class="notice warn">${err.message}</p>`); }
+}
+
+function openLeaderboard() {
+  state.overlay?.s.close();
+  const s = sheet({ title: '🏆 Player leaderboard', body: html`<div class="page-loading" style="min-height:160px"><div class="spinner"></div></div>`, onClose: () => { state.overlay = null; } });
+  s.el.classList.add('overlay-leaderboard');
+  state.overlay = { kind: 'leaderboard', s };
+  loadLeaderboard();
 }
 
 function openShare(c) {
@@ -225,12 +266,19 @@ async function init() {
     });
     state.alerts.init();
     if (boot.print) setTimeout(() => window.print(), 600);
+    window.addEventListener('beforeprint', () => {
+      const pages = state.view.printPagesHtml?.(state.board) || '';
+      $('#print-pages').innerHTML = String(pages);
+      document.body.classList.toggle('has-print-pages', Boolean(String(pages)));
+    });
+    window.addEventListener('afterprint', () => { $('#print-pages').innerHTML = ''; document.body.classList.remove('has-print-pages'); });
 
     on(app, 'click', '.mobile-tabs [data-tab]', (_e, el) => { setTab(el.dataset.tab); window.scrollTo({ top: $('.mobile-tabs').offsetTop - 4, behavior: 'smooth' }); });
     on(app, 'click', '[data-action=print]', () => window.print());
     on(app, 'click', '[data-action=open-info]', () => openOverlay('info'));
     on(app, 'click', '[data-action=open-mine]', () => openOverlay('mine'));
     on(app, 'click', '[data-action=open-alerts]', () => state.alerts.open());
+    on(app, 'click', '[data-action=open-leaderboard]', openLeaderboard);
     // Overlay sheets live outside #app, so delegate their actions from the document.
     const root = document.body;
     on(app, 'click', '[data-action=open-share]', () => openShare(state.board.contest));

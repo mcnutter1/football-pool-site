@@ -72,6 +72,29 @@ export const isBusy = (err) => /database is locked|SQLITE_BUSY/i.test(err?.messa
 
 export function openDb(file = path.join(config.dataDir, 'teampoolhub.db')) {
   const db = new Db(file);
-  db.migrate();
+  try {
+    checkInstance(db);
+    db.migrate();
+    checkInstance(db, { mark: true });
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   return db;
+}
+
+/**
+ * Every DB is stamped 'core' or 'sandbox' on first open. A process refuses to open a DB of the other kind,
+ * and a sandbox refuses to adopt an unstamped DB that already has data — so it can never touch the core DB.
+ */
+function checkInstance(db, { mark = false } = {}) {
+  const want = config.sandbox.enabled ? 'sandbox' : 'core';
+  const has = (t) => db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", t);
+  const kind = has('instance_meta') ? db.get("SELECT value FROM instance_meta WHERE key = 'kind'")?.value : null;
+  if (kind && kind !== want) throw new Error(`[db] refusing to open ${db.file}: it is a ${kind} database but this process is ${want}`);
+  if (kind) return;
+  if (want === 'sandbox' && has('users') && db.get('SELECT 1 FROM users UNION ALL SELECT 1 FROM tenants LIMIT 1')) {
+    throw new Error(`[db] refusing to use ${db.file} as a sandbox: it already holds data and is not marked as a sandbox`);
+  }
+  if (mark) db.run("INSERT INTO instance_meta(key, value) VALUES ('kind', ?)", want);
 }

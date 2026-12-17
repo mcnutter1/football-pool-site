@@ -7,6 +7,7 @@ import { contributorsFor } from '../lib/contributors.js';
 import { sendMail } from '../lib/mailer.js';
 import { publicView, save as saveSettings } from '../lib/settings.js';
 import { downloadBackup, runBackup, testS3 } from '../lib/backup.js';
+import { signSso } from '../lib/sandbox.js';
 import { badRequest, conflict, forbidden, notFound, nowIso, v } from '../lib/util.js';
 import { issueToken } from './auth.js';
 
@@ -16,6 +17,18 @@ export function platformRoutes(db) {
   const r = express.Router();
   r.use(requireAuth, requireCsrf, (req, _res, next) => next(req.user.isPlatformAdmin ? undefined : forbidden()));
   const actor = (req) => `platform:${req.user.email}`;
+  const coreOnly = (_req, _res, next) => next(config.sandbox.enabled ? conflict('Not available in the sandbox') : undefined);
+  // The sandbox may have its own SES settings (for opted-in real email); S3 backups stay core-only.
+  const coreOnlyExceptSes = (req, res, next) => (req.params.section === 'ses' ? next() : coreOnly(req, res, next));
+
+  // ---------- Sandbox hand-off ----------
+  r.post('/sandbox/launch', (req, res) => {
+    if (config.sandbox.enabled) return res.json({ url: '/sandbox' });
+    if (!config.sandbox.url) throw conflict('No sandbox is configured (set SANDBOX_URL and SANDBOX_SSO_SECRET)');
+    const token = signSso({ email: req.user.email, name: req.user.name });
+    audit(db, { actor: actor(req), action: 'sandbox_launched', ip: req.ip });
+    res.json({ url: `${config.sandbox.url}/sandbox/sso?t=${encodeURIComponent(token)}` });
+  });
 
   // ---------- Overview ----------
   r.get('/overview', (_req, res) => {
@@ -29,6 +42,7 @@ export function platformRoutes(db) {
               UNION ALL SELECT e.amount_cents, e.payment_status FROM pickem_entries e JOIN contests c ON c.id = e.contest_id WHERE e.released_at IS NULL AND c.is_demo = 0)`),
       inbox: one('SELECT COUNT(*) n, SUM(read_at IS NULL) unread FROM inbound_emails WHERE archived_at IS NULL'),
       inboundAddress: config.legalEmail,
+      sandbox: config.sandbox.enabled ? 'self' : config.sandbox.url ? 'available' : null,
     });
   });
 
@@ -184,7 +198,7 @@ export function platformRoutes(db) {
   });
   r.get('/settings', (_req, res) => res.json(settingsView()));
 
-  r.put('/settings/:section', (req, res) => {
+  r.put('/settings/:section', coreOnlyExceptSes, (req, res) => {
     const changed = saveSettings(db, String(req.params.section), req.body || {}, req.user.email);
     audit(db, { actor: actor(req), action: 'platform_settings_updated', target: req.params.section, details: { fields: changed }, ip: req.ip });
     res.json(settingsView());
@@ -194,10 +208,11 @@ export function platformRoutes(db) {
     if (!config.ses.enabled) throw conflict('Email sending is off — set a region and From address first.');
     const out = await sendMail(db, { to: req.user.email, subject: 'TeamPoolHub test email', text: `This is a test email from TeamPoolHub platform settings.\n\nSent via Amazon SES (${config.ses.region}) from ${config.ses.from}.`, sentBy: req.user.email });
     if (out.error) throw badRequest(`SES rejected the test: ${out.error}`);
+    if (out.captured) throw conflict('Captured, not sent — turn on real email for your account in Sandbox tools first.');
     res.json({ ok: true, to: req.user.email });
   });
 
-  r.post('/settings/s3/test', async (req, res) => {
+  r.post('/settings/s3/test', coreOnly, async (req, res) => {
     try { res.json({ ok: true, ...(await testS3()) }); } catch (err) {
       if (err.status) throw err;
       throw badRequest(`S3 check failed: ${err.name || ''} ${err.message}`.trim());
@@ -209,13 +224,13 @@ export function platformRoutes(db) {
     res.json({ backups: db.all('SELECT id, trigger, status, started_at, finished_at, s3_key, bytes, sha256, error, actor FROM backups ORDER BY id DESC LIMIT 60') });
   });
 
-  r.post('/backups', async (req, res) => {
+  r.post('/backups', coreOnly, async (req, res) => {
     const b = await runBackup(db, { trigger: 'manual', actor: req.user.email });
     audit(db, { actor: actor(req), action: 'backup_created', target: b.s3_key, ip: req.ip });
     res.status(201).json({ backup: b });
   });
 
-  r.get('/backups/:id/download', async (req, res) => {
+  r.get('/backups/:id/download', coreOnly, async (req, res) => {
     const out = await downloadBackup(db, Number(req.params.id));
     if (!out) throw notFound('Backup not found');
     audit(db, { actor: actor(req), action: 'backup_downloaded', target: out.backup.s3_key, ip: req.ip });

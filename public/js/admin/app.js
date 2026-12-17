@@ -1,6 +1,6 @@
 // Admin SPA: layout, router, dashboard, branding, team, account.
 import { $, api, boot, html, loadMe, money, on, safeUrl, sheet, statusChip, toast, confirmDialog, fmtDate, teamBadge, gameStateLabel } from '../core.js';
-import { T, ROOT, ctx, navigate, view, setView, setRouter, freshView } from './shared.js';
+import { T, ROOT, ctx, navigate, view, setView, setRouter, freshView, reminderSheet, emailSheet, mailBadge } from './shared.js';
 
 const app = $('#app');
 
@@ -21,6 +21,7 @@ function layout() {
       <nav class="admin-nav" aria-label="Admin">
         ${NAV.map(([p, i, l]) => html`<a href="${ROOT}${p === '/' ? '' : p}" data-link data-nav="${p}"><span class="ico">${i}</span>${l}</a>`)}
         ${['owner', 'platform'].includes(ctx.info.role) ? html`<a href="${ROOT}/contributors" data-link data-nav="/contributors"><span class="ico">📇</span>Contributors</a>` : ''}
+        ${boot.sandbox ? html`<a href="${ROOT}/sandbox" data-link data-nav="/sandbox"><span class="ico">🧪</span>Sandbox tools</a>` : ''}
         <a href="${ROOT}/account" data-link data-nav="/account"><span class="ico">👤</span>Account</a>
         <a href="${boot.base || '/'}" target="_blank" rel="noopener"><span class="ico">↗</span>View public site</a>
       </nav>
@@ -44,6 +45,7 @@ function moreSheet() {
     title: 'More',
     body: html`<div class="more-user"><span class="avatar">${(ctx.me.user.name || '?').slice(0, 1).toUpperCase()}</span><span><b>${ctx.me.user.name}</b><small>${ctx.me.user.email}</small></span></div>
       <nav class="more-list" aria-label="More">
+        ${boot.sandbox ? html`<a href="${ROOT}/sandbox" data-link><span class="ico">🧪</span>Sandbox tools<small>Sell out, simulate games, captured email</small></a>` : ''}
         ${isOwner ? html`<a href="${ROOT}/contributors" data-link autofocus><span class="ico">📇</span>Contributors<small>Everyone who has entered your pools</small></a>` : ''}
         <a href="${ROOT}/account" data-link ${isOwner ? '' : 'autofocus'}><span class="ico">👤</span>Account & password</a>
         <a href="${boot.base || '/'}" target="_blank" rel="noopener"><span class="ico">↗</span>View public site</a>
@@ -88,7 +90,7 @@ function userMenu(btn) {
 // ---------------- Dashboard ----------------
 async function dashboard() {
   setView(html`<div class="page-loading"><div class="spinner"></div></div>`);
-  const [{ contests }, unpaid] = await Promise.all([api(`/admin/t/${T}/contests`), api(`/admin/t/${T}/unpaid`).catch(() => ({ orders: [] }))]);
+  const [{ contests }, unpaid, prizes] = await Promise.all([api(`/admin/t/${T}/contests`), api(`/admin/t/${T}/unpaid`).catch(() => ({ orders: [] })), api(`/admin/t/${T}/payouts`).catch(() => ({ payouts: [] }))]);
   const live = contests.filter((c) => c.status !== 'archived');
   const sold = live.reduce((a, c) => a + c.stats.sold, 0);
   const collected = live.reduce((a, c) => a + c.stats.collectedCents, 0);
@@ -105,6 +107,7 @@ async function dashboard() {
         <li class="${contests.some((c) => c.status === 'open' && !c.isDemo) ? 'done' : ''}">Open it and share the link</li>
       </ul>
       <div class="row"><a class="btn" href="${ROOT}/contests/new" data-link>Create a pool</a><a class="btn btn-ghost" href="${ROOT}/branding" data-link>Set up branding</a></div></div>` : ''}
+    ${payoutCard(prizes.payouts)}
     ${unpaidCard(unpaid.orders)}
     <div class="page-head"><div><h1>Pools</h1><p class="muted" style="margin:0">${t.name}</p></div>
       <div class="actions"><a class="btn btn-primary" href="${ROOT}/contests/new" data-link>＋ New pool</a></div></div>
@@ -129,7 +132,32 @@ async function dashboard() {
   `);
 }
 
+const PAYOUT_TODO = {
+  chosen: (p) => `👉 Answered: ${p.reply} — pay and mark paid`,
+  donate: () => '💛 Wants to donate it back — confirm',
+  pending: (p) => (p.email ? 'Not handled yet — ask how they want to be paid' : 'Not handled yet — no email, text them a link'),
+  requested: (p) => `⏳ Asked ${fmtDate(p.requestedAt, { month: 'short', day: 'numeric' })} — waiting for a reply`,
+};
+function payoutCard(list) {
+  if (!list.length) return '';
+  const total = list.reduce((a, p) => a + p.amountCents, 0);
+  const show = list.slice(0, 8);
+  return html`<div class="card todo-card po-todo"><div class="row between" style="align-items:center;margin-bottom:.5rem">
+      <h3 class="card-title" style="margin:0">🏆 To do: prize payouts <span class="chip">${list.length}</span></h3><span class="small muted">${money(total)} to settle</span></div>
+    <div class="todo-list">${show.map((p) => {
+      const href = `${ROOT}/contests/${p.contestId}?tab=payouts&payout=${encodeURIComponent(p.key)}`;
+      return html`<div class="todo-item">
+        <a class="ti-main" href="${href}" data-link><b>${p.winner}</b><small class="ellipsis">${p.contest} · ${p.label}</small><small>${PAYOUT_TODO[p.status](p)}</small></a>
+        <b class="ti-amt">${money(p.amountCents)}</b>
+        <div class="ti-actions"><a class="btn btn-sm ${p.status === 'requested' ? '' : 'btn-primary'}" href="${href}" data-link>${p.status === 'requested' ? 'View' : '💸 Handle'}</a></div>
+      </div>`;
+    })}</div>
+    ${list.length > show.length ? html`<p class="small muted" style="margin:.6rem 0 0">+ ${list.length - show.length} more in each pool's Winners & payouts tab.</p>` : ''}
+  </div>`;
+}
+
 function unpaidCard(orders) {
+  todoOrders = orders;
   if (!orders.length) return '';
   const total = orders.reduce((a, o) => a + o.due_cents, 0);
   const show = orders.slice(0, 8);
@@ -138,14 +166,24 @@ function unpaidCard(orders) {
       <h3 class="card-title" style="margin:0">💰 To do: confirm payments <span class="chip">${orders.length}</span></h3><span class="small muted">${money(total)} outstanding</span></div>
     <div class="todo-list">${show.map((o) => html`<div class="todo-item" data-todo="${o.id}">
       <a class="ti-main" href="${ROOT}/contests/${o.contest_id}?tab=entries&order=${o.id}" data-link><b>${o.full_name}</b><small class="ellipsis">${o.title}</small>
-        <small>${o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${o.squares}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`} · ${o.payment_method === 'venmo' ? 'Venmo' : o.payment_method === 'cash' ? 'Cash' : 'Other'} · ${ago(o.created_at)}</small></a>
+        <small>${o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${o.squares}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`} · ${o.payment_method === 'venmo' ? 'Venmo' : o.payment_method === 'cash' ? 'Cash' : 'Other'} · ${ago(o.created_at)}</small>
+        ${o.reminded_at ? html`<small class="remind-tag ${o.reminder_kind === 'final' ? 'is-final' : ''}">${o.reminder_kind === 'final' ? '⏰ Final notice sent' : '🔔 Reminded'} ${ago(o.reminded_at)}</small>` : ''}</a>
       <b class="ti-amt">${money(o.due_cents)}</b>
       <div class="ti-actions"><button class="btn btn-sm btn-primary" data-mark-paid="${o.id}" data-contest="${o.contest_id}">✓ Paid</button>
+        ${o.email ? html`<button class="btn btn-sm" data-todo-remind="${o.id}" title="Email ${o.full_name} a payment reminder">✉️ Remind</button>` : ''}
         <a class="btn btn-sm btn-ghost" href="${ROOT}/contests/${o.contest_id}?tab=entries&order=${o.id}" data-link>Details</a></div>
     </div>`)}</div>
     ${orders.length > show.length ? html`<p class="small muted" style="margin:.6rem 0 0">+ ${orders.length - show.length} more — open a pool's Entries tab to see them all.</p>` : ''}
   </div>`;
 }
+
+let todoOrders = [];
+on(document, 'click', '[data-todo-remind]', (_e, b) => {
+  const o = todoOrders.find((x) => x.id === Number(b.dataset.todoRemind));
+  if (!o) return;
+  const what = o.type === 'squares' ? `Square${o.items > 1 ? 's' : ''} #${String(o.squares).split(', ').join(', #')}` : `${o.items} entr${o.items > 1 ? 'ies' : 'y'}`;
+  reminderSheet({ contestId: o.contest_id, order: o, summary: `${o.title} · ${what} · ${money(o.due_cents)} due`, onSent: () => { if (location.pathname.replace(/\/$/, '') === ROOT) route(); } });
+});
 
 on(document, 'click', '[data-mark-paid]', async (_e, b) => {
   b.disabled = true;
@@ -178,7 +216,7 @@ async function contributors() {
     const r = rows();
     return r.length ? html`<div class="table-wrap"><table class="table cards contrib-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Pools</th><th>Spent</th><th>Winnings</th><th>Last entry</th><th></th></tr></thead><tbody>
       ${r.map((p) => html`<tr class="contrib-row" data-contrib="${list.indexOf(p)}" tabindex="0" role="button" aria-label="Details for ${p.name}"><td data-label="Name"><b>${p.name}</b>${p.sharedWith.length ? html`<div class="small muted">🔗 Same ${p.email ? 'email' : 'phone'} as ${p.sharedWith.join(', ')}</div>` : ''}</td>
-        <td data-label="Email">${p.email || html`<span class="muted">—</span>`}</td>
+        <td data-label="Email">${p.email || html`<span class="muted">—</span>`}${p.emails.sent ? html`<div class="small muted">✉️ ${p.emails.sent} sent · ${p.emails.opened} opened${p.emails.bounced ? html` · <span style="color:var(--danger)">⛔ bounced</span>` : ''}</div>` : ''}</td>
         <td data-label="Phone">${p.phone || html`<span class="muted">—</span>`}</td>
         <td data-label="Pools">${p.pools} <span class="small muted">(${p.items} ${p.orders[0]?.type === 'pickem' ? `entr${p.items === 1 ? 'y' : 'ies'}` : `square${p.items === 1 ? '' : 's'}`})</span></td>
         <td data-label="Spent"><b>${money(p.spentCents)}</b>${p.owedCents ? html`<div class="small muted">${money(p.owedCents)} unpaid</div>` : ''}</td>
@@ -187,23 +225,98 @@ async function contributors() {
     </tbody></table></div>` : html`<p class="muted">No contributors match.</p>`;
   };
   const detail = (p) => {
-    const s = sheet({
-      title: p.name, wide: true,
-      body: html`<div class="stack">
-        <dl class="kv">${p.email ? html`<dt>Email</dt><dd style="overflow-wrap:anywhere"><a href="mailto:${p.email}">${p.email}</a></dd>` : ''}${p.phone ? html`<dt>Phone</dt><dd><a href="tel:${p.phone.replace(/[^\d+]/g, '')}">${p.phone}</a></dd>` : ''}
-          <dt>Paid</dt><dd style="color:var(--ok)">${money(p.spentCents)}</dd>${p.owedCents ? html`<dt>Unpaid</dt><dd style="color:var(--warn)">${money(p.owedCents)}</dd>` : ''}${p.wonCents ? html`<dt>Winnings</dt><dd>${money(p.wonCents)}</dd>` : ''}
-          <dt>First entry</dt><dd>${fmtDate(p.firstSeen, { dateStyle: 'medium' })}</dd></dl>
-        ${p.sharedWith.length ? html`<p class="notice info small" style="margin:0">🔗 This ${p.email ? 'email' : 'phone'} was also used for: <b>${p.sharedWith.join(', ')}</b>. They're listed separately so each person's squares and totals stay accurate.</p>` : ''}
-        <h4 style="margin:.25rem 0 0">Activity (${p.orders.length})</h4>
-        <div class="contrib-orders">${p.orders.map((o) => html`<a class="co-item ${o.released ? 'is-released' : o.owedCents ? 'is-unpaid' : 'is-paid'}" href="${ROOT}/contests/${o.contestId}?tab=entries${o.released ? '' : `&order=${o.id}`}" data-link>
+    const tab = { cur: 'timeline' };
+    const whenFull = (iso) => fmtDate(iso, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const actor = (a) => (a === 'public' ? 'by them' : a === 'system' ? 'automatically' : a ? `by ${a}` : '');
+    const ordersHtml = () => html`<div class="contrib-orders">${p.orders.map((o) => html`<a class="co-item ${o.released ? 'is-released' : o.owedCents ? 'is-unpaid' : 'is-paid'}" href="${ROOT}/contests/${o.contestId}?tab=entries${o.released ? '' : `&order=${o.id}`}" data-link>
           <div class="co-top"><b class="ellipsis">${o.contest}</b><b>${money(o.paidCents + o.owedCents)}</b></div>
           <div class="small">${o.released ? html`<span class="muted">Released</span>` : o.type === 'squares' ? html`Square${o.items === 1 ? '' : 's'} <b>#${o.squares.split(', ').join(', #')}</b>` : o.entries}${o.player ? html` · 🧢 ${o.player}` : ''}</div>
           <div class="small muted">${fmtDate(o.createdAt, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${o.method === 'venmo' ? 'Venmo' : o.method === 'cash' ? 'Cash' : 'Other'} · <span class="mono">${o.reference}</span>
             ${o.released ? '' : o.owedCents && o.paidCents ? html` · <span class="pay-badge unpaid">${money(o.owedCents)} unpaid</span>` : o.owedCents ? html` · <span class="pay-badge unpaid">Unpaid</span>` : html` · <span class="pay-badge paid">Paid</span>`}</div>
-          ${o.won ? html`<div class="small" style="color:var(--ok);font-weight:700">🏆 Won ${o.won} · ${money(o.wonCents)}</div>` : ''}</a>`)}</div>
+          ${o.won ? html`<div class="small" style="color:var(--ok);font-weight:700">🏆 Won ${o.won} · ${money(o.wonCents)}</div>` : ''}</a>`)}</div>`;
+    const timelineHtml = (h) => (h.timeline.length ? html`<ol class="ptl">${h.timeline.map((t, i) => {
+      const go = t.emailId ? ' · View email ›' : t.type === 'win' ? ' · Open payouts ›' : ' · Details ›';
+      const inner = html`<span class="ptl-top"><b>${t.label}</b>${t.email ? mailBadge(t.email.status) : ''}<time>${whenFull(t.at)}</time></span>
+          ${t.summary ? html`<span class="ptl-sum">${t.summary}</span>` : ''}
+          <small>${t.contest || ''}${t.type === 'activity' && actor(t.actor) ? ` · ${actor(t.actor)}` : ''}${t.ip ? html` · <span class="mono">${t.ip}</span>` : ''}${go}</small>`;
+      const body = t.emailId ? html`<button type="button" class="ptl-body" data-email="${t.emailId}">${inner}</button>`
+        : t.type === 'win' ? html`<a class="ptl-body" href="${ROOT}/contests/${t.contestId}?tab=payouts" data-link>${inner}</a>`
+          : html`<button type="button" class="ptl-body" data-tl="${i}">${inner}</button>`;
+      return html`<li class="ptl-item t-${t.type}"><span class="ptl-ico" aria-hidden="true">${t.icon}</span>${body}</li>`;
+    })}</ol>` : html`<p class="muted small">No activity recorded yet.</p>`);
+    const methodLbl = (m) => (m === 'venmo' ? 'Venmo' : m === 'cash' ? 'Cash' : m ? 'Other' : '');
+    const activitySheet = (t) => {
+      const d = t.details || {};
+      const row = (k, v) => (v || v === 0 ? html`<dt>${k}</dt><dd>${v}</dd>` : '');
+      const squares = Array.isArray(d.squares) ? `#${d.squares.map((x) => x + 1).join(', #')}` : t.item?.squares?.length ? `#${t.item.squares.join(', #')}` : '';
+      const amount = d.amountCents != null ? d.amountCents : t.item?.amountCents;
+      const changes = d.before && d.after ? Object.keys(d.after).filter((k) => (d.before[k] ?? '') !== (d.after[k] ?? '')) : [];
+      const a = sheet({
+        title: `${t.icon} ${t.label}`,
+        body: html`<div class="stack">
+          <dl class="kv">${row('When', whenFull(t.at))}${row('By', t.actor === 'public' ? `${p.name} (public page)` : t.actor === 'system' ? 'TeamPoolHub (automatic)' : t.actor)}
+            ${row('IP address', t.ip ? html`<span class="mono small">${t.ip}</span>` : '')}${row('Pool', t.contest)}${row('Reference', html`<span class="mono">${t.reference}</span>`)}
+            ${row('Squares', squares)}${row('Entry', d.entryName)}${row('Amount', amount != null ? money(amount) : '')}${row('Payment method', methodLbl(d.method || t.method))}
+            ${row('Player supported', t.player ? html`🧢 ${t.player}` : html`<span class="muted">None chosen</span>`)}
+            ${t.action === 'manual_reservation' ? row('Payment', d.paid ? 'Recorded as paid' : 'Unpaid') : ''}${row('Tiebreaker', d.tiebreaker)}${row('Reason', d.reason)}
+            ${t.action === 'payment_reminder' ? row('Reminder', d.kind === 'final' ? 'Final notice' : 'Standard') : ''}${row('Release date', d.releaseAt ? whenFull(d.releaseAt) : '')}</dl>
+          ${changes.length ? html`<div class="change-list">${changes.map((k) => html`<div class="change"><b>${k[0].toUpperCase() + k.slice(1)}</b><span class="from">${d.before[k] || '—'}</span><span class="arrow">→</span><span class="to">${d.after[k] || '—'}</span></div>`)}</div>` : ''}
+          <div class="sheet-foot"><a class="btn btn-primary grow" href="${ROOT}/contests/${t.contestId}?tab=entries${t.released ? '' : `&order=${t.orderId}`}" data-link>Open in ${t.contest} ›</a></div>
+        </div>`,
+      });
+      a.el.addEventListener('click', (e) => { if (e.target.closest('a[data-link]')) { a.close(); s.close(); } });
+    };
+    const emailsHtml = (h) => (h.emails.length ? html`<div class="mail-list">${h.emails.map((e) => html`<button type="button" class="mail-row" data-email="${e.id}">
+        <span class="mr-main"><b class="ellipsis">${e.subject}</b><small>${e.kindLabel}${e.contest ? ` · ${e.contest}` : ''} · ${whenFull(e.createdAt)}${e.sentBy ? ` · by ${e.sentBy}` : ''}</small></span>
+        ${mailBadge(e.status)}<span class="act-go" aria-hidden="true">›</span></button>`)}</div>` : html`<p class="muted small">No emails sent to ${p.name} yet${p.email ? '' : ' — there is no email address on file'}.</p>`);
+    const s = sheet({
+      title: p.name, wide: true,
+      body: html`<div class="stack">
+        <dl class="kv"><dt>Email</dt><dd style="overflow-wrap:anywhere">${p.email ? html`<a href="mailto:${p.email}">${p.email}</a>` : html`<span class="muted">None on file</span>`} <button type="button" class="link-btn small" data-edit-email>✏️ ${p.email ? 'Edit' : 'Add'}</button></dd>${p.phone ? html`<dt>Phone</dt><dd><a href="tel:${p.phone.replace(/[^\d+]/g, '')}">${p.phone}</a></dd>` : ''}
+          <dt>Paid</dt><dd style="color:var(--ok)">${money(p.spentCents)}</dd>${p.owedCents ? html`<dt>Unpaid</dt><dd style="color:var(--warn)">${money(p.owedCents)}</dd>` : ''}${p.wonCents ? html`<dt>Winnings</dt><dd>${money(p.wonCents)}</dd>` : ''}
+          <dt>First entry</dt><dd>${fmtDate(p.firstSeen, { dateStyle: 'medium' })}</dd>
+          <dt>Emails</dt><dd>${p.emails.sent} sent · ${p.emails.opened} opened${p.emails.bounced ? html` · <span style="color:var(--danger)">${p.emails.bounced} bounced</span>` : ''}</dd>
+          <dt>Devices</dt><dd data-devices>…</dd></dl>
+        ${p.sharedWith.length ? html`<p class="notice info small" style="margin:0">🔗 This ${p.email ? 'email' : 'phone'} was also used for: <b>${p.sharedWith.join(', ')}</b>. They're listed separately so each person's squares and totals stay accurate.</p>` : ''}
+        <div class="seg" role="tablist"><button type="button" data-ptab="timeline" aria-pressed="true">Timeline</button><button type="button" data-ptab="orders" aria-pressed="false">Entries <span>${p.orders.length}</span></button>
+          <button type="button" data-ptab="emails" aria-pressed="false">Emails <span>${p.emails.sent}</span></button></div>
+        <div data-ppane><div class="page-loading" style="min-height:120px"><div class="spinner"></div></div></div>
       </div>`,
     });
-    s.el.addEventListener('click', (e) => { if (e.target.closest('a[data-link]')) s.close(); });
+    s.el.classList.add('contrib-sheet');
+    const pane = s.el.querySelector('[data-ppane]');
+    let hist = null;
+    const paint = () => {
+      s.el.querySelectorAll('[data-ptab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ptab === tab.cur)));
+      if (tab.cur === 'orders') pane.innerHTML = String(ordersHtml());
+      else if (!hist) pane.innerHTML = String(html`<div class="page-loading" style="min-height:120px"><div class="spinner"></div></div>`);
+      else pane.innerHTML = String(tab.cur === 'emails' ? emailsHtml(hist) : timelineHtml(hist));
+    };
+    api(`/admin/t/${T}/contributors/${p.id}/history`).then((h) => {
+      hist = h;
+      s.el.querySelector('[data-devices]').textContent = `${h.devices} linked device${h.devices === 1 ? '' : 's'}`;
+      paint();
+    }).catch((err) => { pane.innerHTML = String(html`<p class="notice warn">${err.message}</p>`); });
+    s.el.addEventListener('click', async (e) => {
+      if (e.target.closest('a[data-link]')) { s.close(); return; }
+      if (e.target.closest('[data-edit-email]')) {
+        const r = await confirmDialog({ title: `Email for ${p.name}`, message: `Updates the email on all ${p.orders.length} of their entr${p.orders.length === 1 ? 'y' : 'ies'}. Future receipts, reminders and prize emails go here.`, confirmText: 'Save email', input: { label: 'Email', value: p.email, placeholder: 'name@example.com' } });
+        if (!r) return;
+        try {
+          await api(`/admin/t/${T}/contributors/${p.id}`, { method: 'PATCH', body: { email: r.value } });
+          toast('Email updated', 'ok');
+          s.close();
+          navigate(`/contributors?order=${p.id}`, { replace: true });
+        } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const t = e.target.closest('[data-ptab]');
+      if (t) { tab.cur = t.dataset.ptab; paint(); return; }
+      const em = e.target.closest('[data-email]');
+      if (em) emailSheet(Number(em.dataset.email));
+      const tl = e.target.closest('[data-tl]');
+      if (tl && hist) activitySheet(hist.timeline[Number(tl.dataset.tl)]);
+    });
   };
   setView(html`<div class="page-head"><div><h1>Contributors</h1><p class="muted" style="margin:0">Everyone who has entered your pools — owners only.</p></div>
       <div class="actions"><button class="btn" data-action="export-contrib">⬇ Export CSV</button></div></div>
@@ -220,6 +333,10 @@ async function contributors() {
       <p class="small muted" style="margin:.75rem 0 0">Each person is listed by name + email (or phone). When one email or phone is used for several people, each still gets their own row, marked 🔗. Tap anyone to see all their entries. Use this list respectfully — only contact people about your team's pools.</p>
     </div>`);
   const redraw = () => { $('#contrib-table').innerHTML = String(tableHtml()); };
+  const deep = Number(new URLSearchParams(location.search).get('order'));
+  const target = deep && list.find((p) => p.orders.some((o) => o.id === deep));
+  if (target) detail(target);
+  else if (deep) toast('That person was not found — the entry may be a demo or was removed', 'err');
   on(view(), 'click', '[data-contrib]', (_e, el) => detail(list[Number(el.dataset.contrib)]));
   on(view(), 'keydown', '[data-contrib]', (e, el) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); detail(list[Number(el.dataset.contrib)]); } });
   on(view(), 'input', '[data-contrib-q]', (_e, el) => { st.q = el.value; redraw(); });
@@ -560,7 +677,7 @@ function highlightNav() {
   const p = location.pathname.slice(ROOT.length) || '/';
   for (const a of document.querySelectorAll('[data-nav]')) {
     const n = a.dataset.nav;
-    const active = n === '/' ? p === '/' || /^\/contests\/\d+/.test(p) : n === '/more' ? ['/contributors', '/account'].some((x) => p.startsWith(x)) : p.startsWith(n);
+    const active = n === '/' ? p === '/' || /^\/contests\/\d+/.test(p) : n === '/more' ? ['/contributors', '/account', '/sandbox'].some((x) => p.startsWith(x)) : p.startsWith(n);
     if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
 }
@@ -579,6 +696,14 @@ async function route() {
     if (p === '/team') return await team();
     if (p === '/contributors') return await contributors();
     if (p === '/account') return account();
+    if (p === '/sandbox' && boot.sandbox) {
+      setView(html`<div data-sbx-root><div class="page-loading"><div class="spinner"></div></div></div>`);
+      const { mountSandbox } = await import('../sandbox/panel.js');
+      return await mountSandbox(view().querySelector('[data-sbx-root]'), {
+        tenant: T, me: ctx.me,
+        header: html`<div class="page-head"><div><h1>🧪 Sandbox tools</h1><p class="muted" style="margin:0">Test ${ctx.info.tenant.name} like the real thing — sell out pools and run simulated games.</p></div></div>`,
+      });
+    }
     setView(html`<div class="empty"><h2>Page not found</h2><a class="btn" href="${ROOT}" data-link>Back to pools</a></div>`);
   } catch (err) {
     setView(html`<div class="notice danger">${err.message}</div>`);

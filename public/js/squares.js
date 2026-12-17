@@ -1,5 +1,5 @@
 // Squares board view: tap-to-select, sticky checkout, live winners.
-import { $, api, boot, html, money, on, sheet, store, toast, uid, fmtDate, axisLabels } from './core.js';
+import { $, api, boot, html, money, on, safeUrl, sheet, store, toast, uid, fmtDate, axisLabels } from './core.js';
 import { participantFields, readParticipant, receiptHtml, wireParticipantForm } from './checkout.js';
 
 const VERIFY_LABEL = { verified: '✓ Verified', manual: '✓ Confirmed', pending: '⏳ Verifying', mismatch: '⚠ Under review' };
@@ -152,8 +152,8 @@ export class SquaresView {
     </div>`;
   }
 
-  periodsHtml(b) {
-    if (!b.periods?.length) return this.printKey(b);
+  periodsHtml(b, onlyGame = null) {
+    if (!b.periods?.length) return onlyGame == null ? this.printKey(b) : '';
     const games = b.games?.length ? b.games : [b.game];
     const multi = games.length > 1;
     const strip = (gi) => {
@@ -178,9 +178,32 @@ export class SquaresView {
         </div>`;
       })}</div>`;
     };
+    if (onlyGame != null) return strip(onlyGame);
     if (!multi) return html`${this.printKey(b)}${strip(0)}`;
     const active = this.numbersGameIndex(b);
     return html`${this.printKey(b)}<div class="game-strips">${games.map((g, gi) => html`<div class="game-strip ${gi === active ? 'gs-active' : ''}"><div class="gs-head"><b>Game ${gi + 1}</b> ${g.away.abbr} @ ${g.home.abbr} <span class="muted small">${g.state === 'pre' ? fmtDate(g.startTime, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : g.detail}</span></div>${strip(gi)}</div>`)}</div>`;
+  }
+
+  /** Multi-game boards print one page per game, each with that game's axis numbers and payouts. */
+  printPagesHtml(b) {
+    if (!(b.games?.length > 1)) return '';
+    const keep = this.numGame;
+    this.printing = true;
+    const t = b.tenant;
+    const logo = safeUrl(t.branding?.logo);
+    try {
+      return html`${b.games.map((g, gi) => {
+        this.numGame = gi;
+        return html`<section class="print-page">
+          <header class="pp-head">${logo ? html`<img src="${logo}" alt="">` : ''}
+            <div class="pp-titles"><div class="pp-team">${t.name}</div><div class="pp-title">${b.contest.title}</div></div>
+            <div class="pp-game"><b>Game ${gi + 1} of ${b.games.length}</b><span>${g.away.name} @ ${g.home.name}</span>
+              <small>${g.state === 'pre' ? fmtDate(g.startTime) : `${g.state === 'post' ? 'Final' : g.detail || 'Live'} · ${g.away.abbr} ${g.awayScore} – ${g.home.abbr} ${g.homeScore}`}</small></div></header>
+          <div class="pp-body"><div class="pp-board">${this.boardSection(b)}</div>
+            <aside class="pp-side">${this.printKey(b)}${b.periods?.length ? html`<h4>Game ${gi + 1} payouts</h4>${this.periodsHtml(b, gi)}` : ''}</aside></div>
+        </section>`;
+      })}`;
+    } finally { this.numGame = keep; this.printing = false; }
   }
 
   /** Which game's numbers the board is showing (per-game numbers mode). */
@@ -207,7 +230,7 @@ export class SquaresView {
     const scope = this.gameScope(b);
     const cells = [];
     // While picking on a multi-game board the axes are generic: the same squares play every game.
-    const L = b.games?.length > 1 && b.accepting ? { top: c.topLabel, left: c.leftLabel } : axisLabels(c, gameForNums || b.game || b.games?.[0]);
+    const L = b.games?.length > 1 && b.accepting && !this.printing ? { top: c.topLabel, left: c.leftLabel } : axisLabels(c, gameForNums || b.game || b.games?.[0]);
     cells.push(html`<div class="top-title" style="grid-row:1;grid-column:3 / span ${n}">${L.top}</div>`);
     cells.push(html`<div class="left-title" style="grid-column:1;grid-row:3 / span ${n}">${L.left}</div>`);
     cells.push(html`<div class="corner no-print" style="grid-row:1 / span 2;grid-column:1 / span 2">

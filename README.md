@@ -56,5 +56,23 @@ Optional upgrade to a single wildcard cert (no per-team issuance): give the serv
 ### Email (AWS SES)
 Set `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL` in `/etc/teampoolhub/teampoolhub.env` and `sudo systemctl restart teampoolhub`. Until then emails are logged to the `email_outbox` table and invite links are shown in the admin for manual sharing.
 
+## Sandbox (isolated demo / live-test instance)
+A second process of the same code with **its own database, data folder, cookies and systemd unit** — nothing it does can reach production data:
+- Every DB is stamped `core` or `sandbox` on first open; each process refuses to open the other kind (and a sandbox refuses any unstamped DB that already has data).
+- On the server the sandbox unit (`teampoolhub-sandbox`) cannot even see `/var/lib/teampoolhub` (`InaccessiblePaths`), runs on port 3711 with `/var/lib/teampoolhub-sandbox`, and is capped at 512 MB / 50% CPU.
+- Email is captured (viewable in the console), never sent. No S3 backups, AWS settings, inbound mail or cert automation. Pages are `noindex`.
+
+Use it at `https://sandbox.teampoolhub.com/sandbox` (console). Like prod, teams live at `https://<team>.sandbox.teampoolhub.com/<pool>` and get Let's Encrypt certs automatically (separate queue/vhosts, max 5 new certs/day; `SANDBOX_WILDCARD=1` + Route53 credentials switches to one `*.sandbox` wildcard cert). A fresh sandbox auto-creates the sample team **Sandbox Sharks** (`sharks`).
+- **Sign in:** Platform console → **🧪 Open sandbox** (one-click, signed single-use hand-off for platform admins). Testers can sign up on the sandbox directly.
+- **Console:** sample world, reset, new pools (squares 10×10/5×5, pick'em, confidence; 1–16 games; fill/paid %), **💰 Sell out**, mark all paid, draw numbers, lock/open, convert real games to simulated, and run games with a chosen length (30 s → 3 h real time), change speed mid-game, next quarter, finish, add scores.
+- **Feedback:** the 💬 button on every sandbox page captures the screen, any open dialog, an element you point at, recent API calls and JS errors. Pull it for review: `npm run feedback -- pull` → `feedback/FEEDBACK.md`; resolve with `npm run feedback -- resolve 12 --note "fixed in …"`. For the deployed sandbox put `SANDBOX_URL=https://sandbox.teampoolhub.com` and `SANDBOX_FEEDBACK_TOKEN=…` (from `/etc/teampoolhub/sandbox.env`) in `.env.feedback`.
+
+```bash
+SANDBOX=1 scripts/deploy.sh      # first time: needs a DNS record for sandbox.teampoolhub.com (or a wildcard cert); updated on every deploy after
+scripts/deploy.sh --sandbox-only # try changes on the sandbox first; prod keeps its current release until the next normal deploy
+npm run sandbox                  # local: http://localhost:3711/sandbox, data in data-sandbox/
+npm run sandbox:admin -- create-user --email you@x.com --platform   # local sandbox admin
+```
+
 ## Before accepting money
 Per the spec: confirm price, payouts, Venmo account/QR, cash instructions, deadline, privacy/retention policy and admin credentials, and verify applicable New Jersey/Pennsylvania fundraising & gaming rules and payment-provider terms. Pools start as **drafts** and won't open without a price, payment details and a game.

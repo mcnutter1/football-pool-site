@@ -281,6 +281,11 @@ test('roster: pick a player on entry, edits sync to open pools, removal keeps hi
   const statsFor = async (q) => (await agent.get(`/api/admin/t/${T}/players${q}`)).body.players.find((p) => p.id === jake.id).squares;
   assert.equal(await statsFor(`?contests=${c.body.contest.id}`), 1, 'stats limited to the selected pool');
   assert.equal(await statsFor('?contests=999999'), 0, 'other pools excluded');
+  assert.equal((await request(app).get(`/api/t/${T}/c/roster/leaderboard`)).status, 404, 'leaderboard off by default');
+  await agent.patch(`/api/admin/t/${T}/c/${c.body.contest.id}`).set('x-csrf-token', csrf).send({ settings: { show_leaderboard: true } });
+  const lb = (await request(app).get(`/api/t/${T}/c/roster/leaderboard`)).body.players;
+  assert.deepEqual(lb.slice(0, 2).map((p) => [p.rank, p.name, p.sold]), [[1, 'Jake S.', 1], [2, 'Ava M.', 0]]);
+  assert.ok(!JSON.stringify(lb).includes('Smith'), 'leaderboard hides surnames');
 
   await agent.patch(`/api/admin/t/${T}/players/${jake.id}`).set('x-csrf-token', csrf).send({ number: '21', firstName: 'Jacob', lastName: 'Smith' });
   assert.equal(order().player_number, '21', 'open pool picks up the edit');
@@ -524,6 +529,42 @@ test('new-entry emails go to the selected team admins only', async () => {
   await new Promise((ok) => setTimeout(ok, 50));
   const sent = db.all("SELECT to_email FROM email_outbox WHERE id > ? AND subject LIKE 'New %'", before).map((x) => x.to_email);
   assert.deepEqual(sent, [owner.email], 'non-members are never emailed');
+});
+
+test('payment reminders: standard and final emails for unpaid squares only, logged and throttled', async () => {
+  const c = db.get("SELECT id FROM contests WHERE slug = 'lockoff'");
+  const res = await request(app).post(`/api/t/${T}/c/lockoff/reservations`).send({ ...person, email: 'payer@example.com', paymentMethod: 'cash', squares: [41, 42] });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const o = db.get('SELECT id FROM orders WHERE reference = ?', res.body.order.reference);
+  const url = `/api/admin/t/${T}/c/${c.id}/orders/${o.id}/remind`;
+
+  const pv = await agent.post(url).set('x-csrf-token', csrf).send({ kind: 'final', releaseAt: new Date(Date.now() + 864e5).toISOString(), tz: 'America/Chicago', preview: true });
+  assert.equal(pv.status, 200, JSON.stringify(pv.body));
+  assert.match(pv.body.subject, /Final notice/);
+  assert.match(pv.body.html, /#42/);
+  assert.ok(!db.get("SELECT 1 FROM email_outbox WHERE to_email = 'payer@example.com' AND subject LIKE '%Reminder%'"), 'preview does not send');
+
+  const sent = await agent.post(url).set('x-csrf-token', csrf).send({ kind: 'standard' });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const mail = db.get("SELECT subject, body_text FROM email_outbox WHERE to_email = 'payer@example.com' ORDER BY id DESC LIMIT 1");
+  assert.match(mail.subject, /^Reminder: payment/);
+  assert.match(mail.body_text, /#42, #43/);
+  assert.equal(db.get('SELECT reminder_count n FROM orders WHERE id = ?', o.id).n, 1);
+  assert.ok(db.get("SELECT 1 FROM audit_log WHERE action = 'payment_reminder' AND target = ?", `order:${o.id}`));
+  assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({ kind: 'final' })).status, 409, 'throttled');
+  const tl = (await agent.get(`/api/admin/t/${T}/contributors/${o.id}/history`)).body.timeline;
+  const rem = tl.filter((t) => t.action === 'payment_reminder' || t.email?.kind === 'reminder');
+  assert.equal(rem.length, 1, 'reminder action and its email are one timeline item');
+  assert.ok(rem[0].email && rem[0].emailId);
+  const act = (await agent.get(`/api/admin/t/${T}/c/${c.id}/audit`)).body;
+  assert.ok(act.log.find((a) => a.action === 'payment_reminder').mail, 'pool activity reminder carries its email');
+  assert.ok(!act.emails.some((e) => e.kind === 'reminder'), 'no duplicate email row');
+
+  await agent.post(`/api/admin/t/${T}/c/${c.id}/payment`).set('x-csrf-token', csrf).send({ status: 'paid', orderId: o.id });
+  db.run('UPDATE orders SET reminded_at = NULL WHERE id = ?', o.id);
+  assert.equal((await agent.post(url).set('x-csrf-token', csrf).send({ kind: 'standard' })).status, 409, 'nothing unpaid');
+  const unpaid = (await agent.get(`/api/admin/t/${T}/unpaid`)).body.orders;
+  assert.ok(!unpaid.some((x) => x.id === o.id));
 });
 
 test('team admins: owners rename and change access, the last owner is protected, admins can only edit themselves', async () => {
@@ -778,4 +819,237 @@ test('contributors: one email used for different people stays separate, linked, 
   assert.equal(bill.orders.length, 1);
   assert.equal(bill.orders[0].squares, '61');
   assert.equal(bill.orders[0].reference, 'SHRD-0001');
+});
+
+test('email history: receipts and reminders are tracked; automatic opens are separated; SES events update delivery; contributor history shows it all', async () => {
+  const { config } = await import('../server/config.js');
+  const { setSnsVerifier } = await import('../server/lib/inbound.js');
+  const mc = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Mail Pool', slug: 'mailpool', settings: { deadline: FUTURE_DL, price_cents: 500, payment: { methods: ['cash'] } },
+    games: [{ provider: 'manual', home: { name: 'A' }, away: { name: 'B' } }],
+  });
+  await agent.post(`/api/admin/t/${T}/c/${mc.body.contest.id}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  const res = await request(app).post(`/api/t/${T}/c/mailpool/reservations`).send({ ...person, paymentMethod: 'cash', squares: [88], email: 'tracked@example.com', fullName: 'Tracy Tracked' });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  await new Promise((ok) => setTimeout(ok, 50));
+  const receipt = db.get("SELECT * FROM email_outbox WHERE to_email = 'tracked@example.com' AND kind = 'receipt'");
+  assert.ok(receipt?.token && receipt.order_id && receipt.contest_id && receipt.tenant_id, 'receipt linked to entry');
+  assert.ok(!receipt.body_html.includes('/e/o/'), 'stored copy has no tracking pixel');
+  assert.equal(receipt.reply_to, 'owner@example.com', 'buyer replies go to the team owner');
+
+  const bot = 'Mozilla/5.0 (compatible; Barracuda Sentinel)';
+  await request(app).get(`/e/o/${receipt.token}.gif`).set('user-agent', bot).expect(200).expect('content-type', /gif/);
+  let row = db.get('SELECT * FROM email_outbox WHERE id = ?', receipt.id);
+  assert.equal(row.opened_at, null, 'scanner open not counted');
+  assert.equal(row.auto_open_count, 1);
+  db.run('UPDATE email_outbox SET created_at = ? WHERE id = ?', new Date(Date.now() - 3600e3).toISOString(), receipt.id);
+  const human = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  await request(app).get(`/e/o/${receipt.token}.gif`).set('user-agent', human);
+  row = db.get('SELECT * FROM email_outbox WHERE id = ?', receipt.id);
+  assert.ok(row.opened_at, 'person open counted');
+
+  const links = JSON.parse(row.links);
+  assert.ok(links.length, 'links rewritten');
+  const page = await request(app).get(`/e/c/${receipt.token}/0`).set('user-agent', human);
+  assert.equal(page.status, 200);
+  assert.ok(page.text.includes(links[0].replace(/&/g, '&amp;')));
+  assert.equal(db.get('SELECT clicked_at FROM email_outbox WHERE id = ?', receipt.id).clicked_at, null, 'GET alone is not a click');
+  await request(app).post(`/e/c/${receipt.token}/0/h`).set('user-agent', human).expect(204);
+  assert.ok(db.get('SELECT clicked_at FROM email_outbox WHERE id = ?', receipt.id).clicked_at, 'browser-confirmed click');
+  assert.equal((await request(app).get(`/e/c/${receipt.token}/99`)).status, 302, 'unknown link never redirects elsewhere');
+
+  db.run("UPDATE email_outbox SET message_id = 'ses-out-1', status = 'sent' WHERE id = ?", receipt.id);
+  config.inboundTopicArns = ['arn:aws:sns:us-east-1:123456789012:events'];
+  setSnsVerifier(async () => true);
+  const evt = { eventType: 'Bounce', mail: { messageId: 'ses-out-1' }, bounce: { bounceType: 'Permanent', bounceSubType: 'General', timestamp: new Date().toISOString(), bouncedRecipients: [{ emailAddress: 'tracked@example.com', diagnosticCode: '550 no such user' }] } };
+  const sns = JSON.stringify({ Type: 'Notification', MessageId: 'ev1', TopicArn: 'arn:aws:sns:us-east-1:123456789012:events', Message: JSON.stringify(evt), Timestamp: new Date().toISOString(), SignatureVersion: '1', Signature: 'x', SigningCertURL: 'https://sns.us-east-1.amazonaws.com/x.pem' });
+  assert.equal((await request(app).post('/api/inbound/ses').set('content-type', 'text/plain').send(sns)).status, 200);
+  assert.equal(db.get('SELECT delivery FROM email_outbox WHERE id = ?', receipt.id).delivery, 'bounced');
+
+  const detail = (await agent.get(`/api/admin/t/${T}/emails/${receipt.id}`)).body;
+  assert.equal(detail.email.status.key, 'bounced');
+  assert.ok(detail.events.some((e) => e.type === 'open' && e.machine) && detail.events.some((e) => e.type === 'open' && !e.machine));
+  assert.ok(detail.email.html.includes('Hi Tracy'));
+  db.run('UPDATE email_outbox SET body_html = NULL WHERE id = ?', receipt.id);
+  const old = (await agent.get(`/api/admin/t/${T}/emails/${receipt.id}`)).body.email;
+  assert.ok(old.rebuilt && /<table/.test(old.html) && old.html.includes('Hi Tracy'), 'older emails are shown formatted');
+  const audit = (await agent.get(`/api/admin/t/${T}/c/${mc.body.contest.id}/audit`)).body;
+  assert.ok(audit.emails.some((e) => e.id === receipt.id && e.name === 'Tracy Tracked'));
+  const hist = (await agent.get(`/api/admin/t/${T}/contributors/${receipt.order_id}/history`)).body;
+  assert.ok(hist.timeline.some((t) => t.action === 'reservation_created'));
+  db.run('UPDATE email_outbox SET created_at = (SELECT created_at FROM audit_log WHERE target = ? AND action = ?), sent_at = NULL WHERE id = ?', `order:${receipt.order_id}`, 'reservation_created', receipt.id);
+  const tl = (await agent.get(`/api/admin/t/${T}/contributors/${receipt.order_id}/history`)).body.timeline;
+  assert.ok(tl.findIndex((t) => t.emailId === receipt.id) < tl.findIndex((t) => t.action === 'reservation_created'), 'receipt lists after (above, newest-first) its reservation even with identical timestamps');
+  assert.ok(hist.emails.some((e) => e.id === receipt.id));
+  const other = request.agent(app);
+  await signup(other, 'snoop@example.com', 'snoopteam');
+  assert.equal((await other.get(`/api/admin/t/snoopteam/emails/${receipt.id}`)).status, 404, 'other teams cannot see the email');
+});
+
+test('entrant status emails: paid / unpaid / released are batched, net out quick corrections, and use the shared layout', async () => {
+  const { flushNotices } = await import('../server/lib/noticequeue.js');
+  const mc = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Notice Pool', slug: 'noticepool', settings: { deadline: FUTURE_DL, price_cents: 1000, payment: { methods: ['cash'] } },
+    games: [{ provider: 'manual', home: { name: 'A' }, away: { name: 'B' } }],
+  });
+  const cid = mc.body.contest.id;
+  await agent.post(`/api/admin/t/${T}/c/${cid}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  const res = await request(app).post(`/api/t/${T}/c/noticepool/reservations`).send({ ...person, paymentMethod: 'cash', squares: [1, 2, 3], email: 'notify@example.com', fullName: 'Nora Notify' });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  await new Promise((ok) => setTimeout(ok, 50));
+  const receipt = db.get("SELECT * FROM email_outbox WHERE to_email = 'notify@example.com' AND kind = 'receipt'");
+  assert.match(receipt.body_html, /Reservation received/);
+  const oid = db.get('SELECT id FROM orders WHERE reference = ?', res.body.order.reference).id;
+  const items = db.all('SELECT id FROM reservations WHERE order_id = ? ORDER BY square_idx', oid).map((x) => x.id);
+  const pay = (body) => agent.post(`/api/admin/t/${T}/c/${cid}/payment`).set('x-csrf-token', csrf).send(body);
+  const mails = () => db.all("SELECT * FROM email_outbox WHERE to_email = 'notify@example.com' AND kind != 'receipt' ORDER BY id");
+
+  // Mistake undone before the delay: nothing is sent.
+  await pay({ status: 'paid', itemIds: [items[0]] });
+  await pay({ status: 'unpaid', itemIds: [items[0]] });
+  await flushNotices(db, { all: true });
+  assert.equal(mails().length, 0, 'net no change sends nothing');
+
+  await pay({ status: 'paid', itemIds: [items[0], items[1]] });
+  assert.equal(mails().length, 0, 'held for the delay');
+  await flushNotices(db, { all: true });
+  let m = mails();
+  assert.equal(m.length, 1);
+  assert.equal(m[0].kind, 'payment_confirmed');
+  assert.match(m[0].subject, /Payment received/);
+  assert.match(m[0].body_text, /#2, #3/);
+  assert.match(m[0].body_text, /Still due: \$10/, 'mentions the remaining balance');
+  assert.equal(m[0].reply_to, 'owner@example.com', 'replies go to the admin who made the change');
+
+  await pay({ status: 'unpaid', itemIds: [items[1]] });
+  await flushNotices(db, { all: true });
+  assert.equal(mails().at(-1).kind, 'payment_unpaid');
+
+  await agent.post(`/api/admin/t/${T}/c/${cid}/release`).set('x-csrf-token', csrf).send({ itemIds: [items[2]], confirm: true, reason: 'No payment' });
+  await flushNotices(db, { all: true });
+  m = mails().at(-1);
+  assert.equal(m.kind, 'released');
+  assert.match(m.body_text, /payment wasn't received/);
+  assert.match(m.body_text, /Reason: No payment/);
+
+  await agent.patch(`/api/admin/t/${T}/c/${cid}`).set('x-csrf-token', csrf).send({ settings: { notify_buyers: false } });
+  const before = mails().length;
+  await pay({ status: 'paid', itemIds: [items[1]] });
+  await flushNotices(db, { all: true });
+  assert.equal(mails().length, before, 'can be turned off per pool');
+});
+
+test('prize payouts: ask the winner, winner answers on a private link, admin settles with confirmations', async () => {
+  const c = await agent.post(`/api/admin/t/${T}/contests`).set('x-csrf-token', csrf).send({
+    type: 'squares', title: 'Prize Pool', slug: 'prizes',
+    settings: { deadline: FUTURE_DL, grid: 5, max_per_order: 25, price_cents: 1000, payment: { methods: ['venmo', 'cash'], venmo_handle: 'team' } },
+    games: [{ provider: 'manual', name: 'Prize Game', home: { name: 'Home' }, away: { name: 'Away' } }],
+  });
+  assert.equal(c.status, 201, JSON.stringify(c.body));
+  const id = c.body.contest.id;
+  const P = `/api/admin/t/${T}/c/${id}`;
+  await agent.post(`${P}/status`).set('x-csrf-token', csrf).send({ status: 'open' });
+  const res = await request(app).post(`/api/t/${T}/c/prizes/reservations`).send({ ...person, fullName: 'Jess Winner', email: 'jess@example.com', squares: [...Array(25).keys()] });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  await agent.post(`${P}/status`).set('x-csrf-token', csrf).send({ status: 'closed' });
+  await agent.post(`${P}/digits`).set('x-csrf-token', csrf).send({ confirm: true });
+  const game = (await agent.get(P)).body.games[0];
+  await agent.patch(`${P}/games/${game.id}`).set('x-csrf-token', csrf).send({ homeLines: [7, 3, 0, 7], awayLines: [0, 10, 7, 3], state: 'post', period: 4 });
+
+  let data = (await agent.get(P)).body;
+  assert.equal(data.results.length, 4);
+  assert.ok(data.results.every((r) => r.payout.status === 'pending' && r.winner.email === 'jess@example.com'));
+  assert.ok((await agent.get(`/api/admin/t/${T}/payouts`)).body.payouts.filter((p) => p.contestId === id).length === 4);
+
+  const mailsTo = (to, kind) => db.all('SELECT * FROM email_outbox WHERE to_email = ? AND kind = ?', to, kind);
+  const pay = (key, body) => agent.post(`${P}/results/${key}/payout`).set('x-csrf-token', csrf).send(body);
+  assert.equal((await pay('q1', { action: 'request', methods: [] })).status, 400);
+  const req1 = await pay('q1', { action: 'request', methods: ['venmo', 'cash'], donate: true, message: 'Congrats!' });
+  assert.equal(req1.status, 200, JSON.stringify(req1.body));
+  assert.equal(req1.body.emailed, false, 'SES is off in tests: logged, not sent');
+  const token = req1.body.link.split('/payout/')[1];
+  assert.ok(mailsTo('jess@example.com', 'payout_request')[0].body_text.includes(req1.body.link));
+
+  const page = await request(app).get(`/payout/${token}`).set('Host', `${T}.localhost`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+  const pub = (await request(app).get(`/api/payout/${token}`)).body;
+  assert.deepEqual(pub.methods.map((m) => m.key), ['venmo', 'cash']);
+  assert.equal(pub.donate, true);
+  assert.equal(pub.status, 'requested');
+  assert.equal(pub.phone, undefined, 'no contact details on the public link');
+
+  assert.equal((await request(app).post(`/api/payout/${token}`).send({ choice: 'zelle', detail: 'x@y.com' })).status, 400, 'only offered options');
+  assert.equal((await request(app).post(`/api/payout/${token}`).send({ choice: 'venmo', detail: 'bad handle!' })).status, 400);
+  const ans = await request(app).post(`/api/payout/${token}`).send({ choice: 'venmo', detail: 'jess-w' });
+  assert.equal(ans.status, 200, JSON.stringify(ans.body));
+  assert.equal(ans.body.reply.detail, '@jess-w');
+  assert.equal(mailsTo('jess@example.com', 'payout_ack').length, 1);
+  assert.ok(mailsTo('owner@example.com', 'admin_alert').some((m) => m.body_text.includes('@jess-w') && m.body_text.includes('payout=q1')));
+  const todo = (await agent.get(`/api/admin/t/${T}/payouts`)).body.payouts.find((p) => p.contestId === id && p.key === 'q1');
+  assert.equal(todo.status, 'chosen');
+  assert.match(todo.reply, /Venmo — @jess-w/);
+
+  const paid = await pay('q1', { action: 'paid', method: 'venmo', note: 'Sent to @jess-w', notify: true });
+  assert.equal(paid.body.emailed, false);
+  assert.match(mailsTo('jess@example.com', 'payout_paid')[0].body_text, /paid via Venmo/);
+  data = (await agent.get(P)).body;
+  const q1 = data.results.find((r) => r.period_key === 'q1');
+  assert.equal(q1.payout.status, 'paid');
+  assert.ok(q1.paid_out_at);
+  assert.equal((await request(app).get(`/api/payout/${token}`)).status, 404, 'link dies once settled');
+
+  const t2 = (await pay('q2', { action: 'request', methods: ['cash'], donate: true })).body.link.split('/payout/')[1];
+  assert.equal((await request(app).post(`/api/payout/${t2}`).send({ choice: 'donate' })).body.status, 'donate');
+  await pay('q2', { action: 'donated', note: 'New helmets', notify: true });
+  data = (await agent.get(P)).body;
+  assert.equal(data.results.find((r) => r.period_key === 'q2').payout.status, 'donated');
+  assert.equal(data.results.find((r) => r.period_key === 'q2').paid_out_at, null);
+  assert.equal(mailsTo('jess@example.com', 'payout_donated').length, 1);
+
+  await pay('q2', { action: 'reset' });
+  assert.equal((await agent.get(P)).body.results.find((r) => r.period_key === 'q2').payout.status, 'pending');
+  const todos = (await agent.get(`/api/admin/t/${T}/payouts`)).body.payouts.filter((p) => p.contestId === id).map((p) => p.key);
+  assert.deepEqual(todos.sort(), ['final', 'q2', 'q3']);
+  const log = db.all("SELECT action FROM audit_log WHERE contest_id = ? AND action LIKE 'payout_%'", id).map((a) => a.action);
+  for (const a of ['payout_requested', 'payout_choice', 'payout_marked_paid', 'payout_donated', 'payout_marked_unpaid']) assert.ok(log.includes(a), a);
+
+  // Owners can fix a contributor's email on all of their entries.
+  const orderId = db.get('SELECT winner_order_id o FROM results WHERE contest_id = ? AND winner_order_id IS NOT NULL', id).o;
+  assert.equal((await agent.patch(`/api/admin/t/${T}/contributors/${orderId}`).set('x-csrf-token', csrf).send({ email: 'not-an-email' })).status, 400);
+  const ed = await agent.patch(`/api/admin/t/${T}/contributors/${orderId}`).set('x-csrf-token', csrf).send({ email: 'Jess.New@Example.com' });
+  assert.equal(ed.status, 200, JSON.stringify(ed.body));
+  assert.equal(db.get('SELECT email FROM orders WHERE id = ?', orderId).email, 'jess.new@example.com');
+  const tl = (await agent.get(`/api/admin/t/${T}/contributors/${orderId}/history`)).body.timeline;
+  assert.ok(tl.some((t) => t.action === 'contributor_email_changed' && t.summary.includes('jess.new@example.com')));
+});
+
+test('pool summary (P&L): sales, prizes paid / donated / owed, and what the team raised', async () => {
+  const id = db.get("SELECT id FROM contests WHERE slug = 'prizes'").id;
+  const P = `/api/admin/t/${T}/c/${id}`;
+  const t = (await agent.post(`${P}/results/q2/payout`).set('x-csrf-token', csrf).send({ action: 'request', methods: ['cash'], donate: true })).body.link.split('/payout/')[1];
+  await request(app).post(`/api/payout/${t}`).send({ choice: 'donate' });
+  await agent.post(`${P}/results/q2/payout`).set('x-csrf-token', csrf).send({ action: 'donated' });
+  await agent.post(`${P}/payment`).set('x-csrf-token', csrf).send({ status: 'paid', itemIds: db.all('SELECT id FROM reservations WHERE contest_id = ? LIMIT 10', id).map((r) => r.id) });
+
+  const s = (await agent.get(`${P}/summary`)).body;
+  assert.equal(s.final, true);
+  assert.equal(s.sales.sold, 25);
+  assert.equal(s.sales.grossCents, 25000);
+  assert.equal(s.sales.collectedCents, 10000);
+  assert.equal(s.sales.outstandingCents, 15000);
+  assert.equal(s.prizes.awardedCents, 12500, '50% of the full board');
+  assert.equal(s.prizes.paidCents, 3125);
+  assert.equal(s.prizes.donatedCents, 3125);
+  assert.equal(s.prizes.owedCents, 6250);
+  assert.equal(s.prizes.undecidedCents, 0);
+  assert.deepEqual(s.prizes.paidByMethod, { venmo: 3125 });
+  assert.equal(s.team.raisedCents, 25000 - 12500 + 3125, 'sales minus prizes, plus donations back');
+  assert.equal(s.team.cashOnHandCents, 10000 - 3125);
+  assert.equal(s.leaders.contributors[0].name, 'Jess Winner');
+  assert.equal(s.leaders.contributors[0].items, 25);
+  assert.equal(s.leaders.contributors[0].wonCents, 12500);
+  assert.equal(s.leaders.players[0].name, 'Jones');
+  assert.equal(s.leaders.players[0].cents, 25000);
+  assert.equal((await request(app).get(`${P}/summary`)).status, 401);
 });

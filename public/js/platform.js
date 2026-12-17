@@ -19,9 +19,10 @@ const URLS = { overview: '/platform/overview', teams: '/platform/tenants', users
 
 function frame(body) {
   const unread = st.data.overview?.inbox?.unread || 0;
+  const sandbox = st.data.overview?.sandbox;
   app.innerHTML = String(html`<div class="platform">
     <header class="platform-head"><div><h1>Platform admin</h1><p class="muted small">Signed in as ${st.me.user.email}</p></div>
-      <a class="btn btn-sm" href="/login">My team sites</a></header>
+      <div class="row" style="gap:.5rem">${sandbox ? html`<button class="btn btn-sm" data-sandbox>🧪 ${sandbox === 'self' ? 'Sandbox console' : 'Open sandbox'}</button>` : ''}<a class="btn btn-sm" href="/login">My team sites</a></div></header>
     <nav class="ptabs" role="tablist">${TABS.map(([k, l]) => html`<a role="tab" href="#${k}" aria-selected="${st.tab === k}">${l}${k === 'inbox' && unread ? html` <span class="count">${unread}</span>` : ''}</a>`)}</nav>
     <main id="main">${body}</main></div>`);
 }
@@ -276,7 +277,8 @@ function settings() {
         <div class="grid-2">${field('ses', 'region', ses.fields.region, { placeholder: 'us-east-1' })}${field('ses', 'from_email', ses.fields.from_email, { placeholder: `TeamPoolHub <no-reply@${dom}>`, hint: 'Must be on a domain verified in SES.' })}</div>
         <div class="grid-2">${field('ses', 'access_key_id', ses.fields.access_key_id)}${field('ses', 'secret_access_key', ses.fields.secret_access_key)}</div>
         <div class="grid-2">${field('ses', 'legal_email', ses.fields.legal_email, { placeholder: `privacy@${dom}`, hint: 'Shown on the Privacy Policy; replies from the inbox come from here.' })}
-          ${field('ses', 'inbound_topic_arns', ses.fields.inbound_topic_arns, { placeholder: `arn:aws:sns:${region}:123456789012:teampoolhub-inbound`, hint: 'Only SNS messages from these topics are accepted.' })}</div>
+          ${field('ses', 'inbound_topic_arns', ses.fields.inbound_topic_arns, { placeholder: `arn:aws:sns:${region}:123456789012:teampoolhub-inbound`, hint: 'Only SNS messages from these topics are accepted (inbox and delivery events).' })}</div>
+        <div class="grid-2">${field('ses', 'configuration_set', ses.fields.configuration_set, { placeholder: 'teampoolhub-events', hint: 'Optional. Sends through this SES configuration set so delivery, bounce and complaint events reach TeamPoolHub.' })}</div>
         <div class="row" style="gap:.5rem"><button class="btn btn-primary" type="submit">Save email settings</button><button type="button" class="btn" data-test="ses" ${ses.enabled ? '' : 'disabled'}>Send test email to me</button></div>
       </form>
       <details class="sub"><summary>IAM policy — sending</summary>
@@ -299,6 +301,11 @@ function settings() {
         <li>In the topic → <b>Create subscription</b> → Protocol <b>HTTPS</b> → Endpoint <span class="mono">${ses.inboundUrl}</span>. It confirms itself within a few seconds (status becomes “Confirmed”).</li>
         <li><b>SES</b> → <b>Email receiving</b> → <b>Create rule set</b> → <b>Set as active</b> → <b>Create rule</b>: recipient <span class="mono">${ses.fields.legal_email.value || `privacy@${dom}`}</span>, enable <b>spam and virus scanning</b>, action <b>Publish to Amazon SNS topic</b> → <span class="mono">teampoolhub-inbound</span>, encoding <b>UTF-8</b>.</li>
         <li>Send an email to the inbox address from a personal account — it should appear under <a href="#inbox">Inbox</a> and every platform admin gets an alert. Messages over 150 KB (large attachments) are bounced by SES's SNS action.</li></ol></details>
+      <details class="sub"><summary>Setup — delivery, bounce &amp; complaint tracking</summary><ol class="steps small">
+        <li>Opens and link clicks are tracked by TeamPoolHub itself — no AWS setup needed. Automatic opens (Apple Mail Privacy Protection, mail-server security scanners) are recorded separately and never counted as "Opened".</li>
+        <li><b>SNS</b> → <b>Create topic</b> (Standard) <span class="mono">teampoolhub-events</span> → subscription <b>HTTPS</b> → <span class="mono">${ses.inboundUrl}</span>. Add the topic ARN to <b>Inbound SNS topic ARNs</b> above and save.</li>
+        <li><b>SES</b> → <b>Configuration sets</b> → <b>Create set</b> <span class="mono">teampoolhub-events</span> → <b>Event destinations</b> → <b>Add destination</b>: events <b>Deliveries, Hard bounces, Complaints, Delivery delays, Rejects</b> (leave Opens/Clicks off) → destination <b>Amazon SNS</b> → <span class="mono">teampoolhub-events</span>.</li>
+        <li>Enter the configuration set name above and save. The sending IAM policy already allows configuration sets.</li></ol></details>
     `)}
     ${sec('s3', '🗄', 'Backups — Amazon S3', s3.enabled ? `${s3.fields.bucket.value} · ${s3.fields.schedule_enabled.value ? `daily at ${String(s3.fields.schedule_hour.value).padStart(2, '0')}:00 UTC` : 'daily backups off'} · ${last ? `last backup ${fmtDate(last.started_at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'no backups yet'}` : 'Not configured', html`
       <form class="settings-form" data-settings="s3" novalidate>
@@ -364,6 +371,10 @@ async function init() {
     n.setSelectionRange(pos, pos);
   });
   on(app, 'click', '[data-team]', (_e, b) => teamSheet(Number(b.dataset.team)));
+  on(app, 'click', '[data-sandbox]', async (_e, b) => {
+    b.classList.add('is-busy');
+    try { location.assign((await api('/platform/sandbox/launch', { method: 'POST' })).url); } catch (err) { toast(err.message, 'err'); b.classList.remove('is-busy'); }
+  });
   on(app, 'click', '[data-user]', (_e, b) => userSheet(Number(b.dataset.user)));
   on(app, 'click', '[data-msg]', (_e, b) => messageSheet(Number(b.dataset.msg)));
   on(app, 'click', '[data-compose]', () => composeSheet());

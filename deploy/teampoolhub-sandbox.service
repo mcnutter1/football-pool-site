@@ -1,0 +1,32 @@
+[Unit]
+Description=TeamPoolHub sandbox (isolated demo/test instance)
+After=network.target
+
+[Service]
+Type=simple
+User=teampoolhub
+Group=teampoolhub
+WorkingDirectory=/opt/teampoolhub/sandbox-app
+EnvironmentFile=/etc/teampoolhub/sandbox.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning server/index.js
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+# Hardening. The core data dir and env file are invisible to this process, so it cannot read or write production data.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/teampoolhub-sandbox
+InaccessiblePaths=/var/lib/teampoolhub /etc/teampoolhub/teampoolhub.env
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+# Shared host: keep the sandbox from starving production.
+MemoryMax=512M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

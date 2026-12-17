@@ -82,7 +82,7 @@ export const RESERVED_SLUGS = new Set([
   'www', 'api', 'admin', 'app', 'login', 'logout', 'signup', 'register', 'forgot', 'reset', 'verify', 'invite',
   'static', 'media', 'assets', 'mail', 'email', 'smtp', 'ftp', 'help', 'support', 'status', 'docs', 'blog',
   'demo-admin', 'platform', 'account', 'billing', 'about', 'terms', 'privacy', 'contact', 'pricing', 'dashboard',
-  'teampoolhub', 'robots.txt', 'favicon.ico', 'health', 'ns1', 'ns2', 'dev', 'staging', 'test',
+  'teampoolhub', 'robots.txt', 'favicon.ico', 'health', 'ns1', 'ns2', 'dev', 'staging', 'test', 'sandbox', 'payout',
 ]);
 
 // ---- Validation helpers (throw 400 with a field-specific message) ----
